@@ -3,7 +3,7 @@
   --bg: #ffffff;
   --card: #ffffff;
   --fg: #14161a;
-  --muted: #7a7f87;
+  --muted: #6b7078;
   --border: rgba(17, 18, 23, 0.14);
   --accent: #0f766e;
   --warn: #b45309;
@@ -30,7 +30,7 @@ body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFa
 header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
 .wordmark { font-size: 21px; font-weight: 600; letter-spacing: -0.01em; }
 .hdr-right { display: flex; align-items: center; gap: 14px; }
-.status { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.status { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .status .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .status .dot.warn { background: var(--warn); }
 .theme-btn { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--fg); cursor: pointer; padding: 0; }
@@ -62,13 +62,13 @@ h2 { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0.0
 .metric { min-width: 0; }
 .metric .v { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .metric .l { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin-top: 3px; }
-.net { border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px 6px; background: var(--card); }
+.net { border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px 6px; background: var(--card); overflow: hidden; }
 .net-head { display: flex; align-items: center; justify-content: space-between; }
 .net-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .net-head .sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
 .net-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 16px 0 6px; }
 .net-stat { border-top: 1px solid var(--border); padding-top: 10px; }
-.net-stat .v { font-size: 15px; font-weight: 600; }
+.net-stat .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .net-stat .l { font-size: 10px; color: var(--muted); margin-top: 2px; }
 .peers { list-style: none; margin: 0; padding: 0; }
 .peers li { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-top: 1px solid var(--border); font-size: 12px; }
@@ -77,7 +77,8 @@ h2 { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0.0
 .peers li.relay { background: var(--relay-bg); color: var(--relay-fg); margin: 0 -18px; padding: 9px 18px; border-top: 0; }
 .peers li.relay .name { color: var(--relay-fg); }
 .peers li.relay .meta { color: var(--relay-fg); opacity: .62; }
-.peers .who { display: flex; align-items: center; gap: 8px; }
+.peers .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.peers .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .peers .tag { font-size: 9px; letter-spacing: .08em; text-transform: uppercase; padding: 1px 6px; border: 1px solid color-mix(in srgb, currentColor 32%, transparent); border-radius: 999px; color: inherit; opacity: .75; }
 .service-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 28px; }
 .service { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
@@ -107,6 +108,17 @@ h2 { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0.0
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .foot { margin-top: 40px; font-size: 11px; color: var(--muted); }
 @media (max-width: 760px) {
+  .wrap { padding: 24px 20px 56px; }
   .hosts { grid-template-columns: 1fr; }
   .service-row { grid-template-columns: 1fr; }
+  .ag-metrics { grid-template-columns: repeat(2, 1fr); }
+  .ag-lists { grid-template-columns: 1fr; gap: 18px; }
+  .net-head { flex-wrap: wrap; row-gap: 10px; }
+  .net-head > :first-child { flex: 1 0 100%; }
+  .net-head > .hdr-right { margin-left: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none; }
+  .theme-btn.spinning svg { animation: none; opacity: .55; }
 }
