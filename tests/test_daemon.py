@@ -6,6 +6,7 @@ import os
 import socket
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -14,6 +15,25 @@ import daemon  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures")
+
+
+def wait_stale(src, timeout=2.0):
+    """Poll until a failed background refresh has been reported at least once."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        data, stale, age = src.get()
+        if stale:
+            return data, stale, age
+        time.sleep(0.02)
+    return src.get()
+
+
+def settle(src, timeout=2.0):
+    """Wait for any in-flight background refresh to finish writing."""
+    deadline = time.time() + timeout
+    while time.time() < deadline and src._refreshing:
+        time.sleep(0.01)
+
 
 HOST_CFG = {
     "spark": "cpu.total",
@@ -99,10 +119,37 @@ class SourceTest(unittest.TestCase):
             src = daemon.Source("probe", flaky, ttl=0, state_dir=tmp)
             self.assertEqual(src.get(), ({"v": 1}, False, 0))
             time.sleep(1.1)
-            data, stale, age = src.get()
+            # Expired data is served at once; the failing refresh runs behind it.
+            data, _stale, _age = src.get()
+            self.assertEqual(data, {"v": 1})
+            data, stale, age = wait_stale(src)
+            settle(src)
             self.assertEqual(data, {"v": 1})
             self.assertTrue(stale)
             self.assertGreater(age, 0)
+
+    def test_expired_data_returns_immediately(self):
+        gate = threading.Event()
+        calls = {"n": 0}
+
+        def fetch():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return {"v": 1}
+            gate.wait(2)
+            return {"v": 2}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = daemon.Source("slow", fetch, ttl=0, state_dir=tmp)
+            self.assertEqual(src.get(), ({"v": 1}, False, 0))
+            start = time.time()
+            data, stale, _age = src.get()
+            elapsed = time.time() - start
+            gate.set()
+            settle(src)
+            self.assertEqual(data, {"v": 1})
+            self.assertFalse(stale)
+            self.assertLess(elapsed, 0.2)
 
     def test_no_last_good(self):
         def boom():
@@ -121,7 +168,11 @@ class SourceTest(unittest.TestCase):
             def boom():
                 raise RuntimeError("upstream down")
 
-            data, stale, _age = daemon.Source("persist", boom, ttl=0, state_dir=tmp).get()
+            src = daemon.Source("persist", boom, ttl=0, state_dir=tmp)
+            data, _stale, _age = src.get()
+            self.assertEqual(data, {"v": 7})
+            data, stale, _age = wait_stale(src)
+            settle(src)
             self.assertEqual(data, {"v": 7})
             self.assertTrue(stale)
 

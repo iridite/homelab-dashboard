@@ -1,18 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-label="Homelab Dashboard — All in One">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f2f6f7"/>
-    </linearGradient>
-    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-      <path d="M32 0H0V32" fill="none" stroke="#14161a" stroke-opacity="0.05"/>
-    </pattern>
-  </defs>
-  <rect width="1280" height="320" fill="url(#bg)"/>
-  <rect width="1280" height="320" fill="url(#grid)"/>
-  <path d="M620,240C626.7,238.7 646.7,231.3 660,232C673.3,232.7 686.7,247.0 700,244C713.3,241.0 726.7,217.0 740,214C753.3,211.0 766.7,229.0 780,226C793.3,223.0 806.7,199.3 820,196C833.3,192.7 846.7,210.0 860,206C873.3,202.0 886.7,175.0 900,172C913.3,169.0 926.7,191.3 940,188C953.3,184.7 966.7,155.7 980,152C993.3,148.3 1006.7,168.0 1020,166C1033.3,164.0 1046.7,142.3 1060,140C1073.3,137.7 1086.7,154.0 1100,152C1113.3,150.0 1126.7,130.0 1140,128C1153.3,126.0 1166.7,140.7 1180,140C1193.3,139.3 1203.3,125.3 1220,124C1236.7,122.7 1270.0,130.7 1280,132" fill="none" stroke="#0f766e" stroke-opacity="0.85" stroke-width="2.5"
+  <rect width="1280" height="320" fill="#ffffff"/>
+  <path d="M620,250C626.7,248.7 646.7,241.7 660,242C673.3,242.3 686.7,255.3 700,252C713.3,248.7 726.7,225.0 740,222C753.3,219.0 766.7,237.0 780,234C793.3,231.0 806.7,207.3 820,204C833.3,200.7 846.7,218.0 860,214C873.3,210.0 886.7,183.0 900,180C913.3,177.0 926.7,199.3 940,196C953.3,192.7 966.7,163.7 980,160C993.3,156.3 1006.7,176.0 1020,174C1033.3,172.0 1046.7,150.3 1060,148C1073.3,145.7 1086.7,162.0 1100,160C1113.3,158.0 1126.7,138.0 1140,136C1153.3,134.0 1166.7,148.7 1180,148C1193.3,147.3 1203.3,133.3 1220,132C1236.7,130.7 1270.0,138.7 1280,140" fill="none" stroke="#0f766e" stroke-opacity="0.85" stroke-width="2.5"
         stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="72" y="152" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="58" font-weight="700"
-        fill="#14161a" letter-spacing="-1">Homelab Dashboard</text>
-  <text x="74" y="198" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="21" fill="#6b7280">All-in-One 家庭面板 · 一个 Python 文件 · 零依赖</text>
-  <rect x="72" y="228" width="118" height="34" rx="17" fill="#0f766e" fill-opacity="0.14" stroke="#0f766e" stroke-opacity="0.35"/><text x="131" y="250" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="15" fill="#0f766e" text-anchor="middle" font-weight="600">All in One</text><rect x="200" y="228" width="96" height="34" rx="17" fill="#0f766e" fill-opacity="0" stroke="#0f766e" stroke-opacity="0.35"/><text x="248" y="250" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="15" fill="#0f766e" text-anchor="middle" font-weight="400">Glances</text><rect x="306" y="228" width="100" height="34" rx="17" fill="#0f766e" fill-opacity="0" stroke="#0f766e" stroke-opacity="0.35"/><text x="356" y="250" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="15" fill="#0f766e" text-anchor="middle" font-weight="400">EasyTier</text><rect x="416" y="228" width="100" height="34" rx="17" fill="#0f766e" fill-opacity="0" stroke="#0f766e" stroke-opacity="0.35"/><text x="466" y="250" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="15" fill="#0f766e" text-anchor="middle" font-weight="400">AdGuard</text>
+  <text x="72" y="150" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="56" font-weight="700"
+        fill="#14161a">Homelab Dashboard</text>
+  <text x="74" y="196" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="21" fill="#6b7280">All-in-One 家庭面板 · 一个 Python 文件 · 零依赖</text>
 </svg>

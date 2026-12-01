@@ -101,7 +101,13 @@ def pick(data, path):
 
 
 class Source:
-    """Fetch with TTL caching plus a last-good snapshot that survives restarts."""
+    """Fetch with TTL caching plus a last-good snapshot that survives restarts.
+
+    Once anything is cached, a request never waits for an upstream: expired data
+    is served as-is and refreshed on a background thread. `stale` therefore means
+    "the last refresh failed", not "the cache is old" — the two are different
+    facts and only one of them is worth showing the user.
+    """
 
     def __init__(self, name, fetch, ttl=5.0, state_dir=None):
         self.name = name
@@ -110,6 +116,8 @@ class Source:
         self.state_dir = state_dir if state_dir is not None else STATE_DIR
         self.data = None
         self.saved = 0.0
+        self.last_error = None
+        self._refreshing = False
         self.lock = threading.Lock()
         self._load()
 
@@ -140,18 +148,37 @@ class Source:
         """Return (data|None, stale, age_s). Never raises, never fakes freshness."""
         with self.lock:
             now = time.time()
-            if self.data is not None and now - self.saved < self.ttl:
-                return self.data, False, 0
-            try:
-                data = self.fetch()
-            except Exception:
-                if self.data is None:
+            if self.data is None:
+                # Nothing cached yet: this one request has to wait for upstream.
+                try:
+                    data = self.fetch()
+                except Exception as exc:
+                    self.last_error = exc
                     return None, True, 0
-                return self.data, True, int(max(0, now - self.saved))
-            self.data = data
-            self.saved = now
-            self._save(data, now)
-            return data, False, 0
+                self.data, self.saved, self.last_error = data, time.time(), None
+                self._save(data, self.saved)
+                return data, False, 0
+            age = now - self.saved
+            expired = age >= self.ttl
+            if expired and not self._refreshing:
+                self._refreshing = True
+                threading.Thread(target=self._refresh, daemon=True).start()
+            stale = expired and self.last_error is not None
+            return self.data, stale, int(max(0, age)) if stale else 0
+
+    def _refresh(self):
+        try:
+            data = self.fetch()
+        except Exception as exc:
+            with self.lock:
+                self.last_error = exc
+            self._refreshing = False
+            return
+        with self.lock:
+            self.data, self.saved, self.last_error = data, time.time(), None
+        self._save(data, self.saved)
+        # Cleared last so a test (or a shutdown) can tell when the write is done.
+        self._refreshing = False
 
 
 def norm_host(cfg, data):
@@ -489,12 +516,40 @@ class Handler(BaseHTTPRequestHandler):
                    "application/json; charset=utf-8")
 
     def _static(self, name):
+        if name == "index.html":
+            return self._page()
         try:
             with open(os.path.join(STATIC_DIR, name), "rb") as f:
                 body = f.read()
         except OSError:
             return self._send(404, b"not found", "text/plain; charset=utf-8")
         return self._send(200, body, CONTENT_TYPES[name])
+
+    def _page(self):
+        """Serve index.html with the CSS and JS inlined.
+
+        The tunnel egress sits several hundred ms away from the origin, so every
+        extra request costs a full round trip. One document beats three.
+        """
+        try:
+            with open(os.path.join(STATIC_DIR, "index.html"), encoding="utf-8") as f:
+                html = f.read()
+            with open(os.path.join(STATIC_DIR, "app.css"), encoding="utf-8") as f:
+                css = f.read()
+            with open(os.path.join(STATIC_DIR, "app.js"), encoding="utf-8") as f:
+                js = f.read()
+        except OSError:
+            return self._send(404, b"not found", "text/plain; charset=utf-8")
+        html = html.replace('<link rel="stylesheet" href="/app.css">',
+                            "<style>\n%s\n</style>" % css)
+        html = html.replace('<script src="/app.js"></script>',
+                            "<script>\n%s\n</script>" % js)
+        try:
+            count = len(config().get("hosts", []))
+        except Exception:
+            count = 3
+        html = html.replace("<body>", '<body data-hosts="%d">' % count)
+        return self._send(200, html.encode("utf-8"), CONTENT_TYPES["index.html"])
 
     def log_message(self, fmt, *args):
         pass

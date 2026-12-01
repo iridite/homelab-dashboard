@@ -6,7 +6,7 @@
   var mq = window.matchMedia("(prefers-color-scheme: dark)");
   var segBtns = [].slice.call(document.querySelectorAll(".theme-seg button"));
   var cards = [];
-  var state = { hostsStale: false, netStale: false, agStale: false, serviceDown: false };
+  var state = { ready: false, hostsStale: false, netStale: false, agStale: false, serviceDown: false };
 
   function systemTheme() { return mq.matches ? "dark" : "light"; }
   function savedMode() { try { return localStorage.getItem(KEY) || "system"; } catch (e) { return "system"; } }
@@ -67,9 +67,16 @@
   function redrawAll() { cards.forEach(draw); }
 
   function updateStatus() {
+    var text = document.getElementById("status-text");
+    var dot = document.getElementById("dot");
+    if (!state.ready) {
+      text.textContent = "读取中";
+      dot.classList.remove("warn");
+      return;
+    }
     var bad = state.hostsStale || state.netStale || state.agStale || state.serviceDown;
-    document.getElementById("status-text").textContent = bad ? "部分异常" : "全部正常";
-    document.getElementById("dot").classList.toggle("warn", bad);
+    text.textContent = bad ? "部分异常" : "全部正常";
+    dot.classList.toggle("warn", bad);
   }
 
   function mountCard(h, idx) {
@@ -92,6 +99,38 @@
     return { el: el, series: [], sig: "" };
   }
 
+  function mountSkeletonCard() {
+    var el = document.createElement("div");
+    el.className = "card is-skeleton";
+    el.setAttribute("aria-hidden", "true");
+    var cells = "";
+    for (var i = 0; i < 4; i++) {
+      cells += '<div class="metric"><span class="skel skel-v"></span><span class="skel skel-l"></span></div>';
+    }
+    el.innerHTML = '<div class="content"><span class="skel skel-title"></span>' +
+      '<span class="skel skel-sub"></span><div class="metrics">' + cells + '</div></div>';
+    return { el: el, series: [], sig: "skel" };
+  }
+
+  function showSkeletons() {
+    var count = parseInt(document.body.getAttribute("data-hosts"), 10) || 3;
+    var box = document.getElementById("hosts");
+    box.innerHTML = "";
+    cards = [];
+    for (var i = 0; i < count; i++) {
+      var c = mountSkeletonCard();
+      box.appendChild(c.el);
+      cards.push(c);
+    }
+    var rows = "";
+    for (var j = 0; j < 4; j++) {
+      rows += '<div class="service"><span class="skel skel-name"></span>' +
+        '<span class="skel skel-meta"></span></div>';
+    }
+    document.getElementById("services").innerHTML = rows;
+    updateStatus();
+  }
+
   function renderMetrics(card, metrics) {
     var box = card.el.querySelector(".metrics");
     var sig = metrics.map(function (m) { return m.label; }).join("|");
@@ -111,7 +150,7 @@
   function renderHosts(d) {
     var list = d.hosts || [];
     var box = document.getElementById("hosts");
-    if (cards.length !== list.length) {
+    if (cards.length !== list.length || (cards[0] && cards[0].sig === "skel")) {
       box.innerHTML = "";
       cards = list.map(function (h, i) {
         var c = mountCard(h, i);
@@ -137,6 +176,7 @@
       }
     });
     state.hostsStale = anyStale;
+    state.ready = true;
     updateStatus();
   }
 
@@ -247,6 +287,7 @@
 
   applyMode(savedMode());
   document.getElementById("clock").textContent = clockText();
+  showSkeletons();
 
   poll("/api/hosts", renderHosts);
   poll("/api/easytier", renderNet);

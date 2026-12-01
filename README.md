@@ -8,11 +8,8 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0f766e" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/All--in--One-0f766e" alt="All in One">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white" alt="Python 3.9+">
   <img src="https://img.shields.io/badge/dependencies-0-2ea44f" alt="Zero dependencies">
-  <img src="https://img.shields.io/badge/tests-unittest-2ea44f" alt="unittest">
-  <img src="https://img.shields.io/badge/PRs-welcome-brightgreen" alt="PRs welcome">
   <a href="https://github.com/iridite/homelab-dashboard/stargazers"><img src="https://img.shields.io/github/stars/iridite/homelab-dashboard?style=flat" alt="GitHub stars"></a>
 </p>
 
@@ -31,10 +28,10 @@
 
 | 一块 | 看到什么 | 数据来源 |
 | --- | --- | --- |
-| 🖥 **主机** | CPU / 内存 / 磁盘 / 运行时间，配 60 点平滑曲线 | Glances `/api/4/all` |
-| 🌐 **组网** | 在线节点、最佳中继、每个 peer 的延迟与 p2p / relay 路径 | `easytier-cli -o json` |
-| 🛡 **DNS** | 24 小时查询趋势、拦截率、Top 拦截域名与 Top 客户端 | AdGuard `querylog.json` + `AdGuardHome.yaml` |
-| 🔌 **服务** | 每个入口的 TCP 连通性与毫秒耗时 | 直接探测 `[host, port]` |
+| **主机** | CPU / 内存 / 磁盘 / 运行时间，配 60 点平滑曲线 | Glances `/api/4/all` |
+| **组网** | 在线节点、最佳中继、每个 peer 的延迟与 p2p / relay 路径 | `easytier-cli -o json` |
+| **DNS** | 24 小时查询趋势、拦截率、Top 拦截域名与 Top 客户端 | AdGuard `querylog.json` + `AdGuardHome.yaml` |
+| **服务** | 每个入口的 TCP 连通性与毫秒耗时 | 直接探测 `[host, port]` |
 
 **AIO 指入口合一，不是权限合一**：面板只读，不提供任何写接口，也不下发凭据。它把分散的状态收拢到一处看，改配置仍然去各自的系统里改。
 
@@ -42,11 +39,11 @@
 
 ## 特性
 
-- 🕯 **上游挂了不白屏** — last-good 落盘，重启后首次请求就有数据，过期会明确标出来而不是假装新鲜
-- 📦 **一个文件，零依赖** — 只用 Python 3.9+ 标准库，没有 npm、没有构建、没有容器
-- 🎨 **明暗自适应** — 跟随系统，也可手动切换，首屏不闪
-- 🧩 **配置即页面** — 主机、指标字段、服务探测全部由 `config.json` 描述
-- 🔒 **默认安全姿态** — 只读 + 无鉴权，请绑内网或只走隧道 + Access
+- **上游挂了不白屏**：last-good 落盘，重启后首次请求就有数据，过期会明确标出来而不是假装新鲜
+- **一个文件，零依赖**：只用 Python 3.9+ 标准库，没有 npm、没有构建、没有容器
+- **明暗自适应**：跟随系统，也可手动切换，首屏不闪
+- **配置即页面**：主机、指标字段、服务探测全部由 `config.json` 描述
+- **默认安全姿态**：只读、无鉴权，请绑内网或只走隧道 + Access
 
 ## 和其他面板比
 
