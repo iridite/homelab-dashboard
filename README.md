@@ -83,7 +83,7 @@ flowchart LR
   C[cloudflared 隧道] --> D
 ```
 
-页面每 2 秒拉一次主机数据，10 秒拉一次网络、AdGuard 与服务。取数失败时保留上一次成功的数据并标记过期（`stale` + `age_s`），不出现空白卡片或红色报错横幅。状态文件落在 `HOMELAB_STATE`，因此进程重启后第一次请求就能返回上次的好数据。
+页面每 2 秒拉一次主机数据，10 秒拉一次网络、AdGuard 与服务。有缓存后请求不再等上游：过期数据立即返回，刷新在后台线程跑，`stale` 只表示「上一次刷新失败」。快照落在 `HOMELAB_STATE`，进程重启后第一次请求就有数据可回。首屏的 CSS 与 JS 由 daemon 内联进同一个文档，整页只发一次请求。
 
 ## 配置
 
@@ -114,9 +114,11 @@ flowchart LR
    "spark": 8.2, "stale": false, "age_s": 0}]}
 ```
 
-`GET /api/easytier` → `network`、`ipv4`、`peers_online`、`peers_total`、`best_public_ms`、`peers[]`（`name` / `label` / `relay`）、`updated`、`stale`、`age_s`
+`GET /api/easytier` → `ready`、`network`、`ipv4`、`peers_online`、`peers_total`、`best_public_ms`、`peers[]`（`name` / `label` / `relay`）、`updated`、`stale`、`age_s`
 
-`GET /api/adguard` → `enabled`、`queries`、`blocked`、`rate`、`avg_ms`、`trend[]`（24 个小时桶，`t` / `q` / `b`）、`top_domains[]`、`top_clients[]`、`version`、`uptime`、`updated`、`stale`、`age_s`
+`GET /api/adguard` → `ready`、`enabled`、`queries`、`blocked`、`rate`、`avg_ms`、`trend[]`（24 个小时桶，`t` / `q` / `b`）、`top_domains[]`、`top_clients[]`、`version`、`uptime`、`updated`、`stale`、`age_s`
+
+`ready` 为 `false` 表示这一类数据还没成功取到过，此时其余字段是占位默认值，页面显示破折号而不是 0。
 
 `GET /api/services` → `updated`、`services[]`（`name` / `desc` / `href` / `meta` / `up`）
 

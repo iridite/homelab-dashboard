@@ -435,6 +435,7 @@ def _merge(name, defaults):
     out = dict(defaults)
     if isinstance(data, dict):
         out.update(data)
+    out["ready"] = isinstance(data, dict)
     out["stale"] = stale
     out["age_s"] = age
     return out

@@ -192,6 +192,18 @@
   }
 
   function renderNet(d) {
+    var upd = document.getElementById("net-updated");
+    state.netStale = !!d.stale;
+    if (!d.ready) {
+      // No sample yet: dashes, not zeros, and no timestamp claiming otherwise.
+      document.getElementById("net-online").textContent = "—";
+      document.getElementById("net-total").textContent = "—";
+      document.getElementById("net-best").textContent = "—";
+      document.getElementById("net-online-text").textContent = "—";
+      document.getElementById("net-peers").innerHTML = "";
+      updateStatus();
+      return;
+    }
     var best = d.best_public_ms;
     var hasBest = typeof best === "number" && best >= 0;
     document.getElementById("net-online").textContent = d.peers_online;
@@ -200,7 +212,6 @@
     document.getElementById("net-online-text").textContent = (d.peers_online || 0) + "/" + (d.peers_total || 0) + " 在线";
     var ip = String(d.ipv4 || "").split("/")[0];
     document.getElementById("net-sub").textContent = "虚拟专网 " + (d.network || "—") + (ip ? " · 本机 " + ip : "");
-    var upd = document.getElementById("net-updated");
     upd.textContent = stamp(d.updated);
     upd.classList.toggle("stale", !!d.stale);
     upd.title = d.stale ? "数据过期 " + (d.age_s || 0) + " 秒" : "";
@@ -208,20 +219,35 @@
       var who = '<span class="who"><span class="name">' + esc(p.name) + '</span>' + (p.relay ? '<span class="tag">Relay</span>' : '') + '</span>';
       return '<li' + (p.relay ? ' class="relay"' : '') + '>' + who + '<span class="meta">' + esc(p.label) + '</span></li>';
     }).join("");
-    state.netStale = !!d.stale;
     updateStatus();
   }
 
   function renderAg(d) {
+    var upd = document.getElementById("ag-updated");
+    var sw = document.getElementById("ag-switch");
+    state.agStale = !!d.stale;
+    // protection_enabled is null when the YAML is unreadable: unknown is not "off",
+    // so the switch is not shown at all until the state is actually known.
+    var known = d.enabled === true || d.enabled === false;
+    sw.hidden = !known;
+    sw.setAttribute("aria-checked", d.enabled ? "true" : "false");
+    sw.classList.toggle("off", d.enabled === false);
+    if (!d.ready) {
+      document.getElementById("ag-q").textContent = "—";
+      document.getElementById("ag-blocked").textContent = "—";
+      document.getElementById("ag-rate").textContent = "—";
+      document.getElementById("ag-avg").textContent = "—";
+      document.getElementById("ag-domains").innerHTML = "";
+      document.getElementById("ag-clients").innerHTML = "";
+      updateStatus();
+      return;
+    }
     document.getElementById("ag-q").textContent = fmt(d.queries || 0);
     document.getElementById("ag-blocked").textContent = fmt(d.blocked || 0);
     document.getElementById("ag-rate").textContent = (d.rate || 0).toFixed(1) + "%";
     document.getElementById("ag-avg").textContent = Math.round(d.avg_ms || 0) + " ms";
     document.getElementById("ag-version").textContent = d.version || "—";
     document.getElementById("ag-uptime").textContent = d.uptime || "—";
-    var sw = document.getElementById("ag-switch");
-    sw.setAttribute("aria-checked", d.enabled ? "true" : "false");
-    sw.classList.toggle("off", !d.enabled);
     var trend = d.trend || [];
     var max = 1;
     trend.forEach(function (p) { if (p.q > max) max = p.q; });
@@ -233,16 +259,15 @@
     }
     document.getElementById("ag-domains").innerHTML = listHtml(d.top_domains);
     document.getElementById("ag-clients").innerHTML = listHtml(d.top_clients);
-    var upd = document.getElementById("ag-updated");
     upd.textContent = stamp(d.updated);
     upd.classList.toggle("stale", !!d.stale);
     upd.title = d.stale ? "数据过期 " + (d.age_s || 0) + " 秒" : "";
-    state.agStale = !!d.stale;
     updateStatus();
   }
 
   function renderServices(d) {
     var list = d.services || [];
+    if (!list.length) return;  // nothing sampled yet: leave the skeletons in place
     document.getElementById("services").innerHTML = list.map(function (s) {
       var label = '<span class="name">' + esc(s.name) + '</span><span class="desc">' + esc(s.desc) + '</span>';
       var inner = s.href ? '<a href="' + esc(s.href) + '">' + label + '</a>' : label;
