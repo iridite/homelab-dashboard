@@ -1,0 +1,48 @@
+{
+  "bind": "127.0.0.1",
+  "port": 19998,
+  "integrations": {
+    "easytier": {
+      "cli": "easytier-cli",
+      "rpc": "127.0.0.1:15888",
+      "network": "example"
+    },
+    "adguard": {
+      "log": "/var/lib/adguardhome/data/querylog.json",
+      "yaml": "/var/lib/adguardhome/conf/AdGuardHome.yaml",
+      "container": "adguardhome"
+    }
+  },
+  "hosts": [
+    {
+      "id": "nas",
+      "name": "NAS (example)",
+      "sub": "nas.example.lan · 127.0.0.1",
+      "url": "http://127.0.0.1:61208/api/4/all",
+      "spark": "cpu.total",
+      "metrics": [
+        {"label": "CPU", "field": "cpu.total", "suffix": "%"},
+        {"label": "MEM", "field": "mem.percent", "suffix": "%"},
+        {"label": "DISK", "field": "fs.0.percent", "suffix": "%"},
+        {"label": "UPTIME", "field": "uptime", "kind": "uptime"}
+      ]
+    },
+    {
+      "id": "router",
+      "name": "Router (example)",
+      "sub": "example router · 127.0.0.1",
+      "url": "http://127.0.0.1:18080/api/status.json",
+      "spark": "mem_percent",
+      "metrics": [
+        {"label": "运行时间", "field": "uptime", "kind": "uptime"},
+        {"label": "系统负载", "field": "load", "kind": "text"},
+        {"label": "内存", "field": "mem_percent", "suffix": "%"},
+        {"label": "状态", "field": "status", "kind": "status"}
+      ]
+    }
+  ],
+  "services": [
+    {"name": "Example App", "desc": "占位服务", "href": "https://app.example.com/", "check": ["127.0.0.1", 8080]},
+    {"name": "Example Media", "desc": "占位服务", "href": "https://media.example.com/", "check": ["127.0.0.1", 8096]}
+  ]
+}

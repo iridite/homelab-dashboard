@@ -1,0 +1,3 @@
+{"T":"2026-12-01T08:10:00.000001+00:00","QH":"ads.example.com","QT":"A","CP":"","IP":"192.0.2.21","Result":{"IsFiltered":true},"Elapsed":"8000000"}
+{"T":"2026-12-01T08:20:00.000002+00:00","QH":"cdn.example.org","QT":"A","CP":"","IP":"192.0.2.21","Result":{"IsFiltered":false},"Elapsed":"8000000"}
+{"T":"2026-12-01T08:30:00.000003+00:00","QH":"example.net","QT":"AAAA","CP":"","IP":"192.0.2.21","Result":{"IsFiltered":false},"Elapsed":"8000000"}

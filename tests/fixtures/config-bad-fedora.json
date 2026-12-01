@@ -1,0 +1,57 @@
+{
+  "bind": "127.0.0.1",
+  "port": 19997,
+  "integrations": {
+    "easytier": {"cli": "/nonexistent/easytier-cli", "rpc": "127.0.0.1:15888", "network": "example"},
+    "adguard": {
+      "log": "/nonexistent/querylog.json",
+      "yaml": "/nonexistent/AdGuardHome.yaml",
+      "container": "adguardhome"
+    }
+  },
+  "hosts": [
+    {
+      "id": "nas",
+      "name": "NAS (example)",
+      "sub": "nas.example.lan · 127.0.0.1",
+      "url": "http://127.0.0.1:61208/api/4/all",
+      "spark": "cpu.total",
+      "metrics": [
+        {"label": "CPU", "field": "cpu.total", "suffix": "%"},
+        {"label": "MEM", "field": "mem.percent", "suffix": "%"},
+        {"label": "DISK", "field": "fs.0.percent", "suffix": "%"},
+        {"label": "UPTIME", "field": "uptime", "kind": "uptime"}
+      ]
+    },
+    {
+      "id": "fedora",
+      "name": "Fedora (example)",
+      "sub": "fedora.example.lan · 127.0.0.1",
+      "url": "http://127.0.0.1:1/api/4/all",
+      "spark": "cpu.total",
+      "metrics": [
+        {"label": "CPU", "field": "cpu.total", "suffix": "%"},
+        {"label": "MEM", "field": "mem.percent", "suffix": "%"},
+        {"label": "DISK", "field": "fs.0.percent", "suffix": "%"},
+        {"label": "UPTIME", "field": "uptime", "kind": "uptime"}
+      ]
+    },
+    {
+      "id": "router",
+      "name": "Router (example)",
+      "sub": "example router · 127.0.0.1",
+      "url": "http://127.0.0.1:18080/api/status.json",
+      "spark": "mem_percent",
+      "metrics": [
+        {"label": "运行时间", "field": "uptime", "kind": "uptime"},
+        {"label": "系统负载", "field": "load", "kind": "text"},
+        {"label": "内存", "field": "mem_percent", "suffix": "%"},
+        {"label": "状态", "field": "status", "kind": "status"}
+      ]
+    }
+  ],
+  "services": [
+    {"name": "Dashboard", "desc": "本页自身", "href": "http://127.0.0.1:19998/", "check": ["127.0.0.1", 19998]},
+    {"name": "Closed Port", "desc": "故意离线", "href": "", "check": ["127.0.0.1", 1]}
+  ]
+}

@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Offline unit tests for daemon.py (no network, no real hosts)."""
+import datetime
+import json
+import os
+import socket
+import sys
+import tempfile
+import time
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import daemon  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIXTURES = os.path.join(HERE, "fixtures")
+
+HOST_CFG = {
+    "spark": "cpu.total",
+    "metrics": [
+        {"label": "CPU", "field": "cpu.total", "suffix": "%"},
+        {"label": "MEM", "field": "mem.percent", "suffix": "%"},
+        {"label": "DISK", "field": "fs.0.percent", "suffix": "%"},
+        {"label": "UPTIME", "field": "uptime", "kind": "uptime"},
+    ],
+}
+ROUTER_CFG = {
+    "spark": "mem_percent",
+    "metrics": [
+        {"label": "运行时间", "field": "uptime", "kind": "uptime"},
+        {"label": "系统负载", "field": "load", "kind": "text"},
+        {"label": "内存", "field": "mem_percent", "suffix": "%"},
+        {"label": "状态", "field": "status", "kind": "status"},
+    ],
+}
+
+
+def load(name):
+    with open(os.path.join(FIXTURES, name), encoding="utf-8") as f:
+        return json.load(f)
+
+
+class UptimeTest(unittest.TestCase):
+    def test_formats(self):
+        cases = [
+            ("3 days, 3:23:52", "3d"),
+            ("226天", "226d"),
+            (90000, "1d"),
+            ("5:00", "5h"),
+        ]
+        for raw, want in cases:
+            self.assertEqual(daemon.format_uptime(raw), want, raw)
+
+
+class HostNormalizeTest(unittest.TestCase):
+    def test_glances(self):
+        out = daemon.norm_host(HOST_CFG, load("glances.json"))
+        self.assertEqual([m["label"] for m in out["metrics"]], ["CPU", "MEM", "DISK", "UPTIME"])
+        self.assertEqual([m["value"] for m in out["metrics"]], ["8%", "37%", "32%", "3d"])
+        self.assertAlmostEqual(out["spark"], 8.2)
+
+    def test_router(self):
+        out = daemon.norm_host(ROUTER_CFG, load("router.json"))
+        self.assertEqual(out["metrics"][3]["value"], "在线")
+        self.assertAlmostEqual(out["spark"], 72.0)
+
+    def test_missing_data_keeps_labels(self):
+        out = daemon.norm_host(HOST_CFG, None)
+        self.assertEqual(len(out["metrics"]), 4)
+        self.assertIsNone(out["spark"])
+
+
+class AdGuardTest(unittest.TestCase):
+    def test_querylog(self):
+        now = datetime.datetime(2026, 12, 1, 9, 0, 0, tzinfo=datetime.timezone.utc)
+        out = daemon.adguard_build({"log": os.path.join(FIXTURES, "querylog.json")}, now=now)
+        self.assertEqual(out["queries"], 3)
+        self.assertEqual(out["blocked"], 1)
+        self.assertEqual(out["rate"], 33.3)
+        self.assertEqual(out["avg_ms"], 8.0)
+        self.assertEqual(len(out["trend"]), 24)
+        self.assertEqual(out["trend"][22]["q"], 3)
+        self.assertEqual(out["trend"][22]["b"], 1)
+        self.assertEqual(out["top_domains"], [["ads.example.com", 1]])
+        self.assertEqual(out["top_clients"], [["192.0.2.21", 3]])
+
+
+class SourceTest(unittest.TestCase):
+    def test_stale_after_failure(self):
+        calls = {"n": 0}
+
+        def flaky():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return {"v": 1}
+            raise RuntimeError("upstream down")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = daemon.Source("probe", flaky, ttl=0, state_dir=tmp)
+            self.assertEqual(src.get(), ({"v": 1}, False, 0))
+            time.sleep(1.1)
+            data, stale, age = src.get()
+            self.assertEqual(data, {"v": 1})
+            self.assertTrue(stale)
+            self.assertGreater(age, 0)
+
+    def test_no_last_good(self):
+        def boom():
+            raise RuntimeError("upstream down")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data, stale, age = daemon.Source("empty", boom, ttl=0, state_dir=tmp).get()
+            self.assertIsNone(data)
+            self.assertTrue(stale)
+            self.assertEqual(age, 0)
+
+    def test_last_good_survives_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            daemon.Source("persist", lambda: {"v": 7}, ttl=0, state_dir=tmp).get()
+
+            def boom():
+                raise RuntimeError("upstream down")
+
+            data, stale, _age = daemon.Source("persist", boom, ttl=0, state_dir=tmp).get()
+            self.assertEqual(data, {"v": 7})
+            self.assertTrue(stale)
+
+
+class ServicesTest(unittest.TestCase):
+    def test_up_and_down(self):
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        cfg = [{"name": "Probe", "desc": "local", "href": "", "check": ["127.0.0.1", port]}]
+        try:
+            up = daemon.services_build(cfg)[0]
+            self.assertTrue(up["up"])
+            self.assertTrue(up["meta"].endswith("ms"), up["meta"])
+        finally:
+            srv.close()
+        down = daemon.services_build(cfg)[0]
+        self.assertFalse(down["up"])
+        self.assertEqual(down["meta"], "离线")
+
+
+if __name__ == "__main__":
+    unittest.main()
