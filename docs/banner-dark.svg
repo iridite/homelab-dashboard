@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-label="Homelab Dashboard">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f1216"/><stop offset="1" stop-color="#161d25"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#e7e9ec" stroke-opacity="0.055"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="320" fill="url(#bg)"/>
+  <rect width="1280" height="320" fill="url(#grid)"/>
+  <path d="M620,240C626.7,238.7 646.7,231.3 660,232C673.3,232.7 686.7,247.0 700,244C713.3,241.0 726.7,217.0 740,214C753.3,211.0 766.7,229.0 780,226C793.3,223.0 806.7,199.3 820,196C833.3,192.7 846.7,210.0 860,206C873.3,202.0 886.7,175.0 900,172C913.3,169.0 926.7,191.3 940,188C953.3,184.7 966.7,155.7 980,152C993.3,148.3 1006.7,168.0 1020,166C1033.3,164.0 1046.7,142.3 1060,140C1073.3,137.7 1086.7,154.0 1100,152C1113.3,150.0 1126.7,130.0 1140,128C1153.3,126.0 1166.7,140.7 1180,140C1193.3,139.3 1203.3,125.3 1220,124C1236.7,122.7 1270.0,130.7 1280,132" fill="none" stroke="#4fd1c5" stroke-opacity="0.85" stroke-width="2.5"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="72" y="152" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="58" font-weight="700"
+        fill="#e7e9ec" letter-spacing="-1">Homelab Dashboard</text>
+  <text x="74" y="198" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="21" fill="#8a9099">只读家庭面板 · 一个 Python 文件 · 零依赖 · 上游挂了也不白屏</text>
+  <rect x="72" y="228" width="96" height="34" rx="17" fill="none" stroke="#4fd1c5" stroke-opacity="0.35"/><text x="120" y="250" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="15" fill="#4fd1c5" text-anchor="middle">Glances</text><rect x="178" y="228" width="100" height="34" rx="17" fill="none" stroke="#4fd1c5" stroke-opacity="0.35"/><text x="228" y="250" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="15" fill="#4fd1c5" text-anchor="middle">EasyTier</text><rect x="288" y="228" width="100" height="34" rx="17" fill="none" stroke="#4fd1c5" stroke-opacity="0.35"/><text x="338" y="250" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="15" fill="#4fd1c5" text-anchor="middle">AdGuard</text><rect x="398" y="228" width="96" height="34" rx="17" fill="none" stroke="#4fd1c5" stroke-opacity="0.35"/><text x="446" y="250" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="15" fill="#4fd1c5" text-anchor="middle">TCP 探测</text>
+</svg>

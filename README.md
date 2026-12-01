@@ -1,10 +1,48 @@
-# homelab-dashboard
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/banner-light.svg">
+    <img src="docs/banner-light.svg" alt="Homelab Dashboard" width="100%">
+  </picture>
+</p>
 
-A single-file, read-only homelab dashboard: one Python daemon (standard library only) serves a static page plus a same-origin JSON API that aggregates Glances hosts, EasyTier, AdGuard Home and plain TCP service checks.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0f766e" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white" alt="Python 3.9+">
+  <img src="https://img.shields.io/badge/dependencies-0-2ea44f" alt="Zero dependencies">
+  <img src="https://img.shields.io/badge/tests-unittest-2ea44f" alt="unittest">
+  <img src="https://img.shields.io/badge/PRs-welcome-brightgreen" alt="PRs welcome">
+  <a href="https://github.com/iridite/homelab-dashboard/stargazers"><img src="https://img.shields.io/github/stars/iridite/homelab-dashboard?style=flat" alt="GitHub stars"></a>
+</p>
 
-![screenshot](docs/screenshot.png)
+<p align="center">
+  一个 Python 文件，把 Glances、EasyTier、AdGuard Home 和端口探测聚成一张只读面板。<br>
+  <sub>零依赖 · 上游挂了不白屏 · 明暗自适应</sub>
+</p>
 
-The screenshot above runs against mock data (`192.0.2.0/24` test addresses, `example.*` hostnames).
+<p align="center">
+  <img src="docs/screenshot.png" alt="面板截图" width="860">
+</p>
+
+## 特性
+
+- 🖥 **一台主机一张卡** — Glances 的 CPU / 内存 / 磁盘 / 运行时间，配 60 点平滑曲线
+- 🌐 **EasyTier 拓扑** — 在线节点、最佳中继、每个 peer 的延迟与 p2p / relay 路径
+- 🛡 **AdGuard 概览** — 24 小时查询趋势、拦截率、Top 拦截域名与 Top 客户端
+- 🔌 **服务探测** — TCP 连通性与毫秒耗时，离线项直接标红
+- 🕯 **上游挂了不白屏** — last-good 落盘，重启后首次请求就有数据，过期会明确标出来
+- 🎨 **明暗自适应** — 跟随系统，也可手动切换，首屏不闪
+
+## 快速开始
+
+```bash
+git clone https://github.com/iridite/homelab-dashboard && cd homelab-dashboard
+cp examples/config.example.json /tmp/config.json
+HOMELAB_CONFIG=/tmp/config.json HOMELAB_STATE=/tmp/state python3 daemon.py
+# 打开 http://127.0.0.1:19998/
+```
+
+只用 Python 3.9+ 标准库，没有依赖、没有构建步骤。
 
 ## 架构
 
@@ -22,17 +60,6 @@ flowchart LR
 ```
 
 页面每 2 秒拉一次主机数据，10 秒拉一次网络、AdGuard 与服务。取数失败时保留上一次成功的数据并标记过期（`stale` + `age_s`），不出现空白卡片或红色报错横幅。状态文件落在 `HOMELAB_STATE`，因此进程重启后第一次请求就能返回上次的好数据。
-
-## 快速开始
-
-```bash
-git clone https://github.com/iridite/homelab-dashboard && cd homelab-dashboard
-cp examples/config.example.json /tmp/config.json
-HOMELAB_CONFIG=/tmp/config.json HOMELAB_STATE=/tmp/state python3 daemon.py
-# 打开 http://127.0.0.1:19998/
-```
-
-只用 Python 3.9+ 标准库，没有依赖、没有构建步骤。
 
 ## 配置
 
