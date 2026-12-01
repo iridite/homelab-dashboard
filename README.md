@@ -2,12 +2,13 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/banner-light.svg">
-    <img src="docs/banner-light.svg" alt="Homelab Dashboard" width="100%">
+    <img src="docs/banner-light.svg" alt="Homelab Dashboard — All in One" width="100%">
   </picture>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0f766e" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/All--in--One-0f766e" alt="All in One">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white" alt="Python 3.9+">
   <img src="https://img.shields.io/badge/dependencies-0-2ea44f" alt="Zero dependencies">
   <img src="https://img.shields.io/badge/tests-unittest-2ea44f" alt="unittest">
@@ -16,22 +17,50 @@
 </p>
 
 <p align="center">
-  一个 Python 文件，把 Glances、EasyTier、AdGuard Home 和端口探测聚成一张只读面板。<br>
-  <sub>零依赖 · 上游挂了不白屏 · 明暗自适应</sub>
+  一个页面，看全家里的一切：主机、组网、DNS、服务。<br>
+  <sub>All-in-One · 一个 Python 文件 · 零依赖 · 上游挂了也不白屏</sub>
 </p>
 
 <p align="center">
   <img src="docs/screenshot.png" alt="面板截图" width="860">
 </p>
 
+## All in One
+
+以前查个东西要开四个后台：Glances 看负载、EasyTier 看组网、AdGuard 看拦截、Homepage 看服务。这个项目把它们收进同一个页面，用同一个进程、同一份配置、同一条隧道暴露出来。
+
+| 一块 | 看到什么 | 数据来源 |
+| --- | --- | --- |
+| 🖥 **主机** | CPU / 内存 / 磁盘 / 运行时间，配 60 点平滑曲线 | Glances `/api/4/all` |
+| 🌐 **组网** | 在线节点、最佳中继、每个 peer 的延迟与 p2p / relay 路径 | `easytier-cli -o json` |
+| 🛡 **DNS** | 24 小时查询趋势、拦截率、Top 拦截域名与 Top 客户端 | AdGuard `querylog.json` + `AdGuardHome.yaml` |
+| 🔌 **服务** | 每个入口的 TCP 连通性与毫秒耗时 | 直接探测 `[host, port]` |
+
+**AIO 指入口合一，不是权限合一**：面板只读，不提供任何写接口，也不下发凭据。它把分散的状态收拢到一处看，改配置仍然去各自的系统里改。
+
+想加一块新的东西？在 `config.json` 里多写一个 `hosts[]` 条目就多一张卡，不用改代码、不用装插件。
+
 ## 特性
 
-- 🖥 **一台主机一张卡** — Glances 的 CPU / 内存 / 磁盘 / 运行时间，配 60 点平滑曲线
-- 🌐 **EasyTier 拓扑** — 在线节点、最佳中继、每个 peer 的延迟与 p2p / relay 路径
-- 🛡 **AdGuard 概览** — 24 小时查询趋势、拦截率、Top 拦截域名与 Top 客户端
-- 🔌 **服务探测** — TCP 连通性与毫秒耗时，离线项直接标红
-- 🕯 **上游挂了不白屏** — last-good 落盘，重启后首次请求就有数据，过期会明确标出来
+- 🕯 **上游挂了不白屏** — last-good 落盘，重启后首次请求就有数据，过期会明确标出来而不是假装新鲜
+- 📦 **一个文件，零依赖** — 只用 Python 3.9+ 标准库，没有 npm、没有构建、没有容器
 - 🎨 **明暗自适应** — 跟随系统，也可手动切换，首屏不闪
+- 🧩 **配置即页面** — 主机、指标字段、服务探测全部由 `config.json` 描述
+- 🔒 **默认安全姿态** — 只读 + 无鉴权，请绑内网或只走隧道 + Access
+
+## 和其他面板比
+
+同类项目各有取舍，下面只说事实，方便你按需求选：
+
+| 项目 | 形态 | 与本项目的差别 |
+| --- | --- | --- |
+| [Homepage](https://github.com/gethomepage/homepage) | Next.js 面板 | 书签与服务 widget 为主，指标聚合要按 widget 逐个配 |
+| [Dashy](https://github.com/Lissy93/dashy) | Vue 面板 | 强在书签组织与主题，取数走服务端代理 |
+| [Glance](https://github.com/glanceapp/glance) | Go 面板 | 轻量、widget 生态丰富，配置按 widget 写 |
+| [Gatus](https://github.com/TwiN/gatus) | Go 健康检查 | 专注可用性告警与历史曲线，不做主机指标与 DNS 统计 |
+| **本项目** | 单文件 Python | 只做四件事：主机指标、组网拓扑、DNS 统计、端口探测；加一块内容就是加一行配置 |
+
+如果你要的是「一张纸看全家」，选这个；如果你要书签墙、告警规则或插件市场，上面几个更合适。
 
 ## 快速开始
 
@@ -41,8 +70,6 @@ cp examples/config.example.json /tmp/config.json
 HOMELAB_CONFIG=/tmp/config.json HOMELAB_STATE=/tmp/state python3 daemon.py
 # 打开 http://127.0.0.1:19998/
 ```
-
-只用 Python 3.9+ 标准库，没有依赖、没有构建步骤。
 
 ## 架构
 
