@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/banner-aio-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/banner-aio-light.svg">
-    <img src="docs/banner-aio-light.svg" alt="Homelab Dashboard — All in One" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/hero-light.svg">
+    <img src="docs/hero-light.svg" alt="Homelab Dashboard — All in One" width="100%">
   </picture>
 </p>
 
