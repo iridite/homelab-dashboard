@@ -187,6 +187,158 @@ class Source:
         self._refreshing = False
 
 
+def fmt_bytes(n):
+    try:
+        v = float(n)
+    except (TypeError, ValueError):
+        return "—"
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if abs(v) < 1024.0 or unit == "TB":
+            return ("%d %s" % (round(v), unit)) if unit in ("B", "KB") else ("%.1f %s" % (v, unit))
+        v /= 1024.0
+    return "—"
+
+
+def fmt_rate(bps):
+    try:
+        v = float(bps)
+    except (TypeError, ValueError):
+        return "—"
+    if v < 0:
+        v = 0.0
+    for unit in ("B/s", "KB/s", "MB/s", "GB/s"):
+        if v < 1024.0 or unit == "GB/s":
+            return ("%d %s" % (round(v), unit)) if unit == "B/s" else ("%.1f %s" % (v, unit))
+        v /= 1024.0
+    return "—"
+
+
+def extract_host_details(cfg, data):
+    """Extract optional read-only drawer details (temps, disks, net, watched procs)."""
+    if not isinstance(data, dict) or not data:
+        return {}
+    out = {}
+
+    # 1. Temperatures from Glances sensors
+    sensors = data.get("sensors")
+    if isinstance(sensors, list) and sensors:
+        core_vals = []
+        named = []
+        seen_labels = set()
+        for s in sensors:
+            if not isinstance(s, dict):
+                continue
+            unit = str(s.get("unit") or "").upper()
+            stype = str(s.get("type") or "")
+            if unit != "C" and "temp" not in stype:
+                continue
+            try:
+                val = float(s.get("value"))
+            except (TypeError, ValueError):
+                continue
+            if val <= 0 or val > 130:
+                continue
+            raw_label = str(s.get("label") or "").strip()
+            low = raw_label.lower()
+            if low.startswith("core ") or low.startswith("package") or low == "tctl":
+                core_vals.append(val)
+            elif low == "composite":
+                if "NVMe" not in seen_labels:
+                    named.append({"label": "NVMe", "value": round(val)})
+                    seen_labels.add("NVMe")
+            elif low.startswith("sensor"):
+                continue
+            elif raw_label and raw_label not in seen_labels:
+                named.append({"label": raw_label[:12], "value": round(val)})
+                seen_labels.add(raw_label)
+        temps = []
+        if core_vals:
+            temps.append({"label": "CPU", "value": round(max(core_vals))})
+        temps.extend(named[:2])
+        if temps:
+            out["temps"] = temps
+
+    # 2. Disk mountpoints from Glances fs (skip container overlays & duplicate btrfs subvolumes)
+    fs_list = data.get("fs")
+    if isinstance(fs_list, list) and fs_list:
+        skip_prefixes = ("/var/lib/containers", "/var/lib/docker", "/snap/", "/boot", "/run/")
+        disks = []
+        seen_pool = set()
+        for item in fs_list:
+            if not isinstance(item, dict):
+                continue
+            mnt = str(item.get("mnt_point") or "").strip()
+            if not mnt or any(mnt.startswith(p) for p in skip_prefixes):
+                continue
+            if "overlay" in str(item.get("fs_type") or "").lower():
+                continue
+            size = item.get("size")
+            used = item.get("used")
+            pct = item.get("percent")
+            if size is None or pct is None:
+                continue
+            pool_key = (int(size), int(used or 0))
+            if pool_key in seen_pool:
+                continue
+            seen_pool.add(pool_key)
+            try:
+                pct_f = round(float(pct), 1)
+            except (TypeError, ValueError):
+                continue
+            disks.append({
+                "mnt": mnt,
+                "pct": pct_f,
+                "used": fmt_bytes(used or 0),
+                "size": fmt_bytes(size),
+            })
+        if disks:
+            out["disks"] = disks[:5]
+
+    # 3. Real-time network throughput from Glances network (physical NICs preferred)
+    net_list = data.get("network")
+    if isinstance(net_list, list) and net_list:
+        virtual_prefixes = ("lo", "veth", "docker", "br-", "virbr", "tun", "tap", "tailscale", "wg", "utun")
+        phys = [n for n in net_list if isinstance(n, dict) and not str(n.get("interface_name") or "").lower().startswith(virtual_prefixes)]
+        chosen = phys or [n for n in net_list if isinstance(n, dict) and str(n.get("interface_name") or "").lower() != "lo"]
+        if chosen:
+            rx = sum(float(n.get("bytes_recv_rate_per_sec") or 0) for n in chosen)
+            tx = sum(float(n.get("bytes_sent_rate_per_sec") or 0) for n in chosen)
+            out["net"] = {"rx": fmt_rate(rx), "tx": fmt_rate(tx)}
+
+    # 4. Silent daemon/process watchdog via Glances programlist / processlist
+    watch_cfg = cfg.get("watch_procs")
+    procs = data.get("programlist") if isinstance(data.get("programlist"), list) else data.get("processlist")
+    if isinstance(watch_cfg, list) and watch_cfg and isinstance(procs, list):
+        running = {(str(p.get("name") or "")).lower() for p in procs if isinstance(p, dict) and p.get("name")}
+        watched = []
+        for w in watch_cfg:
+            if isinstance(w, dict):
+                pname = str(w.get("name") or "").strip()
+                label = str(w.get("label") or pname).strip()
+            else:
+                pname = str(w or "").strip()
+                label = pname
+            if not pname:
+                continue
+            low = pname.lower()
+            up = any(low == r or low in r for r in running)
+            watched.append({"name": pname, "label": label, "up": up})
+        if watched:
+            out["watch"] = watched
+
+    # 5. Router-style lightweight summary fallback
+    if not out and ("mem_used_mb" in data or "load_1" in data):
+        notes = []
+        if data.get("mem_used_mb") is not None and data.get("mem_total_mb") is not None:
+            notes.append({"label": "内存详情", "value": "%s / %s MB" % (data["mem_used_mb"], data["mem_total_mb"])})
+        if data.get("load_1") is not None and data.get("load_5") is not None:
+            notes.append({"label": "1m / 5m 负载", "value": "%s / %s" % (data["load_1"], data["load_5"])})
+        if notes:
+            out["notes"] = notes
+
+    return out
+
+
 def norm_host(cfg, data):
     """Turn one upstream payload into the card shape declared by its config entry."""
     data = data or {}
@@ -216,12 +368,16 @@ def norm_host(cfg, data):
             spark_label = m.get("label") or spark_label
             spark_suffix = m.get("suffix", "")
             break
-    return {
+    out = {
         "metrics": metrics,
         "spark": spark,
         "spark_label": spark_label,
         "spark_suffix": spark_suffix,
     }
+    details = extract_host_details(cfg, data)
+    if details:
+        out["details"] = details
+    return out
 
 
 def easytier_build(integ):
@@ -256,7 +412,20 @@ def easytier_build(integ):
             total += 1
             if p.get("ipv4"):
                 online += 1
-        rows.append({"name": name, "label": "%sms · %s" % (lat, cost), "relay": relay})
+        try:
+            lat_num = round(float(lat), 1)
+        except (TypeError, ValueError):
+            lat_num = None
+        ipv4 = str(p.get("ipv4") or "").split("/")[0]
+        rows.append({
+            "name": name,
+            "label": "%sms · %s" % (lat, cost),
+            "relay": relay,
+            "lat_ms": lat_num,
+            "cost": str(cost),
+            "ipv4": ipv4,
+            "online": True if relay else bool(ipv4),
+        })
     best = min(public_ms) if public_ms else -1
     return {
         "network": network,

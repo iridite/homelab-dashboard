@@ -40,6 +40,10 @@
       "timeout": 3,
       "ttl": 1.5,
       "spark": "cpu.total",
+      "watch_procs": [
+        {"name": "easytier-core", "label": "EasyTier"},
+        {"name": "cloudflared", "label": "Tunnel"}
+      ],
       "metrics": [
         {"label": "CPU", "field": "cpu.total", "suffix": "%"},
         {"label": "MEM", "field": "mem.percent", "suffix": "%"},

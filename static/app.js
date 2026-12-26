@@ -15,7 +15,9 @@
   var cards = [];
   var lastHostsData = null;
   var lastServicesData = null;
-  var state = { ready: false, hostsStale: false, netStale: false, agStale: false, serviceDown: false };
+  var agTrendPts = [];
+  var pollTimers = [];
+  var state = { ready: false, hostsStale: false, hostsAlert: false, netStale: false, agStale: false, serviceDown: false };
   var netState = {
     profiles: [],
     byId: {},
@@ -155,14 +157,46 @@
     return "var(--accent)";
   }
 
+  function copyText(text, label) {
+    if (!text) return;
+    var msg = "已复制 " + (label || text);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        showToast(msg);
+      }).catch(function () {
+        fallbackCopy(text, msg);
+      });
+      return;
+    }
+    fallbackCopy(text, msg);
+  }
+  function fallbackCopy(text, msg) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      showToast(msg);
+    } catch (e) {}
+  }
+  function extractCopyTarget(text) {
+    var m = /\b(?:\d{1,3}\.){3}\d{1,3}\b/.exec(text || "");
+    return m ? m[0] : (text || "").trim();
+  }
+
   function placeLiveDot(card) {
     var liveDot = card.el.querySelector(".spark-live-dot");
+    var main = card.el.querySelector(".card-main") || card.el;
     if (!liveDot) return;
     if (!card.drawn || !card.drawn.length) {
       liveDot.classList.remove("visible");
       return;
     }
-    var rect = card.el.getBoundingClientRect();
+    var rect = main.getBoundingClientRect();
     if (!rect.width) return;
     var lastPt = card.drawn[card.drawn.length - 1];
     var sparkH = rect.height * 0.46;
@@ -278,12 +312,13 @@
 
   function bindCardHover(card) {
     var el = card.el;
-    var cursor = el.querySelector(".spark-cursor");
-    var dot = el.querySelector(".spark-dot");
-    var tip = el.querySelector(".spark-tip");
-    el.addEventListener("mousemove", function (e) {
+    var main = el.querySelector(".card-main") || el;
+    var cursor = main.querySelector(".spark-cursor");
+    var dot = main.querySelector(".spark-dot");
+    var tip = main.querySelector(".spark-tip");
+    main.addEventListener("mousemove", function (e) {
       if (!card.drawn || !card.drawn.length) return;
-      var rect = el.getBoundingClientRect();
+      var rect = main.getBoundingClientRect();
       var targetX = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100;
       var bestIdx = 0, bestDist = Infinity;
       for (var i = 0; i < card.drawn.length; i++) {
@@ -304,8 +339,30 @@
       tip.style.left = left + "px";
       el.classList.add("hovering");
     });
-    el.addEventListener("mouseleave", function () {
+    main.addEventListener("mouseleave", function () {
       el.classList.remove("hovering");
+    });
+    main.addEventListener("click", function (e) {
+      if (e.target.closest("a")) return;
+      var sub = e.target.closest(".sub-text.copyable");
+      if (sub) {
+        e.stopPropagation();
+        var target = extractCopyTarget(sub.textContent);
+        if (target) copyText(target);
+        return;
+      }
+      if (!card.hasDetails) return;
+      el.classList.toggle("expanded");
+      el.setAttribute("aria-expanded", el.classList.contains("expanded") ? "true" : "false");
+    });
+    el.addEventListener("keydown", function (e) {
+      if (!card.hasDetails) return;
+      if (e.target !== el) return;
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.classList.toggle("expanded");
+        el.setAttribute("aria-expanded", el.classList.contains("expanded") ? "true" : "false");
+      }
     });
   }
 
@@ -319,7 +376,7 @@
       dot.classList.remove("warn");
       return;
     }
-    var bad = state.hostsStale || state.netStale || state.agStale || state.serviceDown;
+    var bad = state.hostsStale || state.hostsAlert || state.netStale || state.agStale || state.serviceDown;
     text.textContent = bad ? "部分异常" : "全部正常";
     dot.classList.toggle("warn", bad);
   }
@@ -327,7 +384,10 @@
   function mountCard(h, idx) {
     var el = document.createElement("div");
     el.className = "card";
+    el.tabIndex = 0;
+    el.setAttribute("aria-expanded", "false");
     el.innerHTML =
+      '<div class="card-main">' +
       '<svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">' +
       '<defs><linearGradient id="g' + idx + '" x1="0" y1="0" x2="0" y2="1">' +
       '<stop offset="0%" stop-color="var(--accent)" stop-opacity="0.15"/>' +
@@ -341,10 +401,12 @@
       '<div class="spark-dot" aria-hidden="true"></div>' +
       '<div class="spark-tip" aria-hidden="true"></div>' +
       '<div class="content">' +
-      '<div class="card-head"><h3>' + esc(h.name) + '</h3><a class="host-go" hidden target="_blank" rel="noopener noreferrer"></a></div>' +
-      '<div class="sub-row"><div class="sub"><span class="sub-text">' + esc(h.sub) + '</span><span class="stale" hidden> · 数据过期</span></div><div class="stat-peek" aria-hidden="true"></div></div>' +
+      '<div class="card-head"><h3>' + esc(h.name) + '</h3><div class="card-head-right"><span class="host-alert" hidden></span><a class="host-go" hidden target="_blank" rel="noopener noreferrer"></a></div></div>' +
+      '<div class="sub-row"><div class="sub"><span class="sub-text copyable" title="点击复制地址">' + esc(h.sub) + '</span><span class="stale" hidden> · 数据过期</span></div><div class="stat-peek" aria-hidden="true"></div></div>' +
       '<div class="metrics"></div>' +
-      '</div>';
+      '</div>' +
+      '</div>' +
+      '<div class="card-drawer"></div>';
     var card = {
       el: el,
       id: h.id || "",
@@ -352,10 +414,92 @@
       sparkSuffix: h.spark_suffix != null ? h.spark_suffix : "%",
       live: [],
       drawn: [],
+      hasDetails: false,
+      drawerSig: "",
       sig: ""
     };
     bindCardHover(card);
     return card;
+  }
+
+  function renderDrawer(card, details) {
+    var drawer = card.el.querySelector(".card-drawer");
+    var alertEl = card.el.querySelector(".host-alert");
+    var has = !!(details && (
+      (details.temps && details.temps.length) ||
+      (details.disks && details.disks.length) ||
+      details.net ||
+      (details.watch && details.watch.length) ||
+      (details.notes && details.notes.length)
+    ));
+    card.hasDetails = has;
+    card.el.classList.toggle("expandable", has);
+    if (!has) {
+      card.el.classList.remove("expanded", "has-alert");
+      if (alertEl) alertEl.hidden = true;
+      drawer.innerHTML = "";
+      card.drawerSig = "";
+      return false;
+    }
+
+    var watch = details.watch || [];
+    var downCount = watch.filter(function (w) { return !w.up; }).length;
+    card.el.classList.toggle("has-alert", downCount > 0);
+    if (alertEl) {
+      alertEl.hidden = downCount === 0;
+      if (downCount > 0) {
+        alertEl.textContent = downCount + " 项异常";
+        alertEl.title = "点击卡片查看离线守护进程";
+      }
+    }
+
+    var sig = JSON.stringify(details);
+    if (sig === card.drawerSig) return downCount > 0;
+    card.drawerSig = sig;
+
+    var html = "";
+    var rowItems = [];
+    if (details.temps && details.temps.length) {
+      details.temps.forEach(function (t) {
+        var cls = t.value >= 75 ? ' class="warn"' : "";
+        rowItems.push('<span class="drawer-kv">' + esc(t.label) + '<strong' + cls + '>' + esc(t.value) + '°C</strong></span>');
+      });
+    }
+    if (details.net) {
+      rowItems.push('<span class="drawer-kv">网速<strong>↓ ' + esc(details.net.rx) + ' · ↑ ' + esc(details.net.tx) + '</strong></span>');
+    }
+    if (details.notes && details.notes.length) {
+      details.notes.forEach(function (n) {
+        rowItems.push('<span class="drawer-kv">' + esc(n.label) + '<strong>' + esc(n.value) + '</strong></span>');
+      });
+    }
+    if (rowItems.length) {
+      html += '<div class="drawer-row">' + rowItems.join("") + '</div>';
+    }
+
+    if (details.disks && details.disks.length) {
+      html += '<div class="drawer-block"><div class="drawer-title">存储分卷</div><ul class="disk-list">' +
+        details.disks.map(function (d) {
+          var cls = d.pct >= 90 ? "danger" : (d.pct >= 80 ? "warn" : "");
+          var w = Math.max(2, Math.min(100, d.pct));
+          return '<li><span class="disk-mnt">' + esc(d.mnt) + '</span>' +
+            '<span class="disk-bar"><span class="' + cls + '" style="width:' + w + '%"></span></span>' +
+            '<span class="disk-meta">' + d.pct.toFixed(1) + '% · ' + esc(d.used) + ' / ' + esc(d.size) + '</span></li>';
+        }).join("") +
+        '</ul></div>';
+    }
+
+    if (watch.length) {
+      var sortedWatch = watch.slice().sort(function (a, b) { return (a.up === b.up) ? 0 : (a.up ? 1 : -1); });
+      html += '<div class="drawer-block"><div class="drawer-title">核心守护进程</div><div class="watch-list">' +
+        sortedWatch.map(function (w) {
+          return '<span class="watch-pill' + (w.up ? '' : ' down') + '"><span class="wdot"></span>' + esc(w.label) + (w.up ? '' : ' · 离线') + '</span>';
+        }).join("") +
+        '</div></div>';
+    }
+
+    drawer.innerHTML = html;
+    return downCount > 0;
   }
 
   function mountSkeletonCard() {
@@ -425,6 +569,7 @@
       });
     }
     var anyStale = false;
+    var anyAlert = false;
     list.forEach(function (h, i) {
       var card = cards[i];
       card.el.querySelector(".sub-text").textContent = h.sub || "";
@@ -435,6 +580,7 @@
       if (h.spark_suffix != null) card.sparkSuffix = h.spark_suffix;
       updateHostGo(card, h);
       renderMetrics(card, h.metrics || []);
+      if (renderDrawer(card, h.details || null)) anyAlert = true;
       if (typeof h.spark === "number") {
         var nowSec = Math.floor(Date.now() / 1000);
         if (!card.live.length) {
@@ -447,19 +593,33 @@
       }
     });
     state.hostsStale = anyStale;
+    state.hostsAlert = anyAlert;
     state.ready = true;
     updateStatus();
   }
 
   function agPath(series, max) {
-    var pts = series.map(function (v, i) { return [(i / (series.length - 1)) * 100, 38 - (v / max) * 34]; });
-    return smoothPath(pts);
+    var pts = series.map(function (v, i) { return [(i / Math.max(series.length - 1, 1)) * 100, 38 - (v / max) * 34]; });
+    return monotonePath(pts);
   }
 
   function listHtml(rows) {
-    return (rows || []).map(function (r) {
-      return '<li><span class="n">' + esc(r[0]) + '</span><span class="c">' + fmt(r[1]) + '</span></li>';
+    var list = rows || [];
+    var max = 0;
+    list.forEach(function (r) { if (r[1] > max) max = r[1]; });
+    return list.map(function (r) {
+      var pct = max > 0 ? Math.max(4, Math.round((r[1] / max) * 100)) : 0;
+      return '<li><span class="ag-bar" style="width:' + pct + '%" aria-hidden="true"></span>' +
+        '<span class="n" title="' + esc(r[0]) + '">' + esc(r[0]) + '</span>' +
+        '<span class="c">' + fmt(r[1]) + '</span></li>';
     }).join("");
+  }
+
+  function latClass(ms) {
+    if (typeof ms !== "number" || isNaN(ms)) return "lat-mid";
+    if (ms < 60) return "lat-good";
+    if (ms <= 180) return "lat-mid";
+    return "lat-high";
   }
 
   function renderNet(d) {
@@ -482,13 +642,36 @@
     document.getElementById("net-best").textContent = hasBest ? best.toFixed(1) + " ms" : "—";
     document.getElementById("net-online-text").textContent = (d.peers_online || 0) + "/" + (d.peers_total || 0) + " 在线";
     var ip = String(d.ipv4 || "").split("/")[0];
-    document.getElementById("net-sub").textContent = "虚拟专网 " + (d.network || "—") + (ip ? " · 本机 " + ip : "");
+    var subEl = document.getElementById("net-sub");
+    subEl.textContent = "虚拟专网 " + (d.network || "—") + (ip ? " · 本机 " + ip : "");
+    subEl.dataset.copy = ip || "";
+    subEl.classList.toggle("copyable", !!ip);
+    subEl.title = ip ? "点击复制本机 IP " + ip : "";
     upd.textContent = stamp(d.updated);
     upd.classList.toggle("stale", !!d.stale);
     upd.title = d.stale ? "数据过期 " + (d.age_s || 0) + " 秒" : "";
-    document.getElementById("net-peers").innerHTML = (d.peers || []).map(function (p) {
-      var who = '<span class="who"><span class="name">' + esc(p.name) + '</span>' + (p.relay ? '<span class="tag">Relay</span>' : '') + '</span>';
-      return '<li' + (p.relay ? ' class="relay"' : '') + '>' + who + '<span class="meta">' + esc(p.label) + '</span></li>';
+
+    var peers = (d.peers || []).slice().sort(function (a, b) {
+      if (!!a.relay !== !!b.relay) return a.relay ? -1 : 1;
+      var aOn = a.online !== false, bOn = b.online !== false;
+      if (aOn !== bOn) return aOn ? 1 : -1;
+      var la = typeof a.lat_ms === "number" ? a.lat_ms : 1e9;
+      var lb = typeof b.lat_ms === "number" ? b.lat_ms : 1e9;
+      return la - lb;
+    });
+
+    document.getElementById("net-peers").innerHTML = peers.map(function (p) {
+      var copyVal = p.ipv4 || p.name;
+      var who = '<span class="who copyable" data-copy="' + esc(copyVal) + '" title="点击复制 ' + esc(copyVal) + '">' +
+        '<span class="name">' + esc(p.name) + '</span>' +
+        (p.relay ? '<span class="tag">Relay</span>' : '') +
+        '</span>';
+      var latTxt = typeof p.lat_ms === "number" ? (p.lat_ms + "ms") : (p.label || "—");
+      var costTxt = p.cost && p.cost !== "-" ? '<span class="cost-tag">' + esc(p.cost) + '</span>' : "";
+      var meta = typeof p.lat_ms === "number"
+        ? '<span class="meta"><span class="' + latClass(p.lat_ms) + '">' + esc(latTxt) + '</span>' + costTxt + '</span>'
+        : '<span class="meta">' + esc(p.label) + '</span>';
+      return '<li' + (p.relay ? ' class="relay"' : '') + '>' + who + meta + '</li>';
     }).join("");
     updateStatus();
   }
@@ -510,6 +693,7 @@
       document.getElementById("ag-avg").textContent = "—";
       document.getElementById("ag-domains").innerHTML = "";
       document.getElementById("ag-clients").innerHTML = "";
+      agTrendPts = [];
       updateStatus();
       return;
     }
@@ -527,6 +711,18 @@
       document.getElementById("ag-line").setAttribute("d", line);
       document.getElementById("ag-area").setAttribute("d", line + "L100,40 L0,40 Z");
       document.getElementById("ag-blocked-line").setAttribute("d", agPath(trend.map(function (p) { return p.b; }), max));
+      agTrendPts = trend.map(function (p, i) {
+        return {
+          t: p.t || "",
+          q: p.q || 0,
+          b: p.b || 0,
+          x: (i / (trend.length - 1)) * 100,
+          yq: 38 - ((p.q || 0) / max) * 34,
+          yb: 38 - ((p.b || 0) / max) * 34
+        };
+      });
+    } else {
+      agTrendPts = [];
     }
     document.getElementById("ag-domains").innerHTML = listHtml(d.top_domains);
     document.getElementById("ag-clients").innerHTML = listHtml(d.top_clients);
@@ -830,7 +1026,8 @@
         : (s.href ? [{ net: "default", label: "直达", href: s.href }] : []);
       var res = resolveEndpoint(eps);
       var mainHref = res ? res.ep.href : (s.href || "");
-      var label = '<span class="name">' + esc(s.name) + '</span><span class="desc">' + esc(s.desc) + '</span>';
+      var dotHtml = '<span class="svc-dot' + (s.up ? '' : ' down') + '" aria-hidden="true"></span>';
+      var label = dotHtml + '<span class="name">' + esc(s.name) + '</span><span class="desc">' + esc(s.desc) + '</span>';
       var inner = mainHref
         ? '<a class="svc-main" href="' + esc(mainHref) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>'
         : '<span class="svc-main">' + label + '</span>';
@@ -873,6 +1070,68 @@
     poll(url, render).then(function () { btn.classList.remove("spinning"); });
   }
 
+  function bindAgHover() {
+    var chart = document.getElementById("ag-chart");
+    if (!chart) return;
+    var cursor = document.getElementById("ag-cursor");
+    var dotQ = document.getElementById("ag-dot-q");
+    var dotB = document.getElementById("ag-dot-b");
+    var tip = document.getElementById("ag-tip");
+    chart.addEventListener("mousemove", function (e) {
+      if (!agTrendPts.length) return;
+      var rect = chart.getBoundingClientRect();
+      var rel = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(rect.width, 1)));
+      var idx = Math.round(rel * (agTrendPts.length - 1));
+      var pt = agTrendPts[idx];
+      var pxX = (pt.x / 100) * rect.width;
+      cursor.style.left = pxX + "px";
+      dotQ.style.left = pxX + "px";
+      dotQ.style.top = ((pt.yq / 40) * rect.height) + "px";
+      dotB.style.left = pxX + "px";
+      dotB.style.top = ((pt.yb / 40) * rect.height) + "px";
+      var rate = pt.q > 0 ? ((pt.b * 100 / pt.q).toFixed(1) + "%") : "0%";
+      tip.textContent = pt.t + " · 查询 " + fmt(pt.q) + " · 拦截 " + fmt(pt.b) + " (" + rate + ")";
+      var tipW = tip.offsetWidth || 160;
+      tip.style.left = Math.max(6, Math.min(rect.width - tipW - 6, pxX - tipW / 2)) + "px";
+      chart.classList.add("hovering");
+    });
+    chart.addEventListener("mouseleave", function () {
+      chart.classList.remove("hovering");
+    });
+  }
+
+  document.getElementById("net-sub").addEventListener("click", function () {
+    if (this.dataset.copy) copyText(this.dataset.copy, "本机 IP " + this.dataset.copy);
+  });
+  document.getElementById("net-peers").addEventListener("click", function (e) {
+    var who = e.target.closest(".who.copyable");
+    if (who && who.dataset.copy) copyText(who.dataset.copy);
+  });
+
+  function pollAllNow() {
+    document.getElementById("clock").textContent = clockText();
+    poll("/api/hosts", renderHosts);
+    if (hostRange !== "live") fetchHostHistory();
+    poll("/api/easytier", renderNet);
+    poll("/api/adguard", renderAg);
+    poll("/api/services", renderServices);
+  }
+
+  function stopPolling() {
+    pollTimers.forEach(clearInterval);
+    pollTimers = [];
+  }
+
+  function startPolling() {
+    stopPolling();
+    pollTimers.push(setInterval(function () { poll("/api/hosts", renderHosts); }, 2000));
+    pollTimers.push(setInterval(function () { if (hostRange !== "live") fetchHostHistory(); }, 30000));
+    pollTimers.push(setInterval(function () { document.getElementById("clock").textContent = clockText(); }, 2000));
+    pollTimers.push(setInterval(function () { poll("/api/easytier", renderNet); }, 10000));
+    pollTimers.push(setInterval(function () { poll("/api/adguard", renderAg); }, 10000));
+    pollTimers.push(setInterval(function () { poll("/api/services", renderServices); }, 10000));
+  }
+
   document.getElementById("net-refresh").addEventListener("click", function () {
     spin(this, "/api/easytier", renderNet);
   });
@@ -889,7 +1148,13 @@
     if (netState.mode === "auto") runNetProbe(true);
   });
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && netState.mode === "auto" && (Date.now() - netState.lastProbeAt > REPROBE_STALE_MS)) {
+    if (document.hidden) {
+      stopPolling();
+      return;
+    }
+    pollAllNow();
+    startPolling();
+    if (netState.mode === "auto" && (Date.now() - netState.lastProbeAt > REPROBE_STALE_MS)) {
       runNetProbe(false);
     }
   });
@@ -897,21 +1162,12 @@
     showToast("只读展示：控制开关需要先给页面加访问保护");
   });
 
+  bindAgHover();
   applyMode(savedMode());
   applyHostRange(hostRange, false);
   document.getElementById("clock").textContent = clockText();
   showSkeletons();
 
-  poll("/api/hosts", renderHosts);
-  if (hostRange !== "live") fetchHostHistory();
-  poll("/api/easytier", renderNet);
-  poll("/api/adguard", renderAg);
-  poll("/api/services", renderServices);
-
-  setInterval(function () { poll("/api/hosts", renderHosts); }, 2000);
-  setInterval(function () { if (hostRange !== "live") fetchHostHistory(); }, 30000);
-  setInterval(function () { document.getElementById("clock").textContent = clockText(); }, 2000);
-  setInterval(function () { poll("/api/easytier", renderNet); }, 10000);
-  setInterval(function () { poll("/api/adguard", renderAg); }, 10000);
-  setInterval(function () { poll("/api/services", renderServices); }, 10000);
+  pollAllNow();
+  if (!document.hidden) startPolling();
 })();

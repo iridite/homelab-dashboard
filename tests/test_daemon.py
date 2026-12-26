@@ -363,5 +363,55 @@ class HostHistoryTest(unittest.TestCase):
         self.assertEqual(out_r["spark_suffix"], "%")
 
 
+class HostDetailsAndWatchdogTest(unittest.TestCase):
+    def test_extract_glances_details_and_watchdog(self):
+        payload = {
+            "sensors": [
+                {"label": "Core 0", "unit": "C", "value": 34, "type": "temperature_core"},
+                {"label": "Core 1", "unit": "C", "value": 41, "type": "temperature_core"},
+                {"label": "Composite", "unit": "C", "value": 38, "type": "temperature_core"},
+                {"label": "Sensor 1", "unit": "C", "value": 49, "type": "temperature_core"},
+            ],
+            "fs": [
+                {"mnt_point": "/", "percent": 20.0, "used": 10737418240, "size": 53687091200, "fs_type": "btrfs"},
+                {"mnt_point": "/home", "percent": 20.0, "used": 10737418240, "size": 53687091200, "fs_type": "btrfs"},
+                {"mnt_point": "/var/lib/containers/storage/overlay", "percent": 20.0, "used": 10737418240, "size": 53687091200, "fs_type": "overlay"},
+                {"mnt_point": "/vol1", "percent": 66.5, "used": 33129021440, "size": 51275366400, "fs_type": "btrfs"},
+            ],
+            "network": [
+                {"interface_name": "eno1", "bytes_recv_rate_per_sec": 20480.0, "bytes_sent_rate_per_sec": 5120.0},
+                {"interface_name": "veth123", "bytes_recv_rate_per_sec": 99999.0, "bytes_sent_rate_per_sec": 99999.0},
+                {"interface_name": "tun0", "bytes_recv_rate_per_sec": 10240.0, "bytes_sent_rate_per_sec": 10240.0},
+            ],
+            "programlist": [
+                {"name": "cloudflared"},
+                {"name": "easytier-core"},
+            ],
+        }
+        cfg = {
+            "watch_procs": [
+                {"name": "cloudflared", "label": "Tunnel"},
+                {"name": "mihomo", "label": "Mihomo"},
+                "easytier-core",
+            ]
+        }
+        d = daemon.extract_host_details(cfg, payload)
+        self.assertEqual(d["temps"], [{"label": "CPU", "value": 41}, {"label": "NVMe", "value": 38}])
+        self.assertEqual([x["mnt"] for x in d["disks"]], ["/", "/vol1"])
+        self.assertEqual(d["net"], {"rx": "20.0 KB/s", "tx": "5.0 KB/s"})
+        self.assertEqual(d["watch"], [
+            {"name": "cloudflared", "label": "Tunnel", "up": True},
+            {"name": "mihomo", "label": "Mihomo", "up": False},
+            {"name": "easytier-core", "label": "easytier-core", "up": True},
+        ])
+
+    def test_extract_router_fallback_notes(self):
+        d = daemon.extract_host_details({}, {"mem_used_mb": 512, "mem_total_mb": 1024, "load_1": 0.1, "load_5": 0.2})
+        self.assertEqual(d["notes"], [
+            {"label": "内存详情", "value": "512 / 1024 MB"},
+            {"label": "1m / 5m 负载", "value": "0.1 / 0.2"},
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

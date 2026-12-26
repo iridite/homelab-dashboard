@@ -87,11 +87,23 @@
     </div>
     <div class="ag-trend">
       <div class="net-head"><div class="sub">近 24H 查询趋势</div><div class="ag-legend"><span class="q">— 查询</span>&nbsp;&nbsp;-- 拦截</div></div>
-      <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
-        <path id="ag-area" fill="var(--accent)" opacity="0.12" d=""></path>
-        <path id="ag-line" fill="none" stroke="var(--accent)" stroke-opacity="0.55" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linecap="round" d=""></path>
-        <path id="ag-blocked-line" fill="none" stroke="var(--muted)" stroke-opacity="0.6" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" stroke-linecap="round" d=""></path>
-      </svg>
+      <div class="ag-chart" id="ag-chart">
+        <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="ag-grad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.16"/>
+              <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <path id="ag-area" fill="url(#ag-grad)" d=""></path>
+          <path id="ag-line" fill="none" stroke="var(--accent)" stroke-opacity="0.65" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linecap="round" d=""></path>
+          <path id="ag-blocked-line" fill="none" stroke="var(--muted)" stroke-opacity="0.6" stroke-width="1.4" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" stroke-linecap="round" d=""></path>
+        </svg>
+        <div class="ag-cursor" id="ag-cursor" aria-hidden="true"></div>
+        <div class="ag-dot ag-dot-q" id="ag-dot-q" aria-hidden="true"></div>
+        <div class="ag-dot ag-dot-b" id="ag-dot-b" aria-hidden="true"></div>
+        <div class="ag-tip" id="ag-tip" aria-hidden="true"></div>
+      </div>
     </div>
     <div class="ag-lists">
       <div><div class="sub">TOP 拦截域名</div><ul id="ag-domains"></ul></div>
