@@ -1,15 +1,72 @@
 (function () {
   "use strict";
   var KEY = "homelab-theme";
+  var NET_KEY = "homelab-net-mode";
+  var HOST_RANGE_KEY = "homelab-host-range";
+  var PROBE_TIMEOUT_MS = 900;
+  var REPROBE_STALE_MS = 60000;
   var N = 60;
   var root = document.documentElement;
   var mq = window.matchMedia("(prefers-color-scheme: dark)");
   var segBtns = [].slice.call(document.querySelectorAll(".theme-seg button"));
+  var rangeBtns = [].slice.call(document.querySelectorAll("#host-range-seg button"));
+  var hostRange = savedHostRange();
+  var hostHistory = {};
   var cards = [];
+  var lastHostsData = null;
+  var lastServicesData = null;
   var state = { ready: false, hostsStale: false, netStale: false, agStale: false, serviceDown: false };
+  var netState = {
+    profiles: [],
+    byId: {},
+    states: {},
+    mode: savedNetMode(),
+    hostHintNet: "",
+    probing: false,
+    probed: false,
+    lastProbeAt: 0,
+    sig: ""
+  };
 
   function systemTheme() { return mq.matches ? "dark" : "light"; }
   function savedMode() { try { return localStorage.getItem(KEY) || "system"; } catch (e) { return "system"; } }
+  function savedHostRange() {
+    try {
+      var r = localStorage.getItem(HOST_RANGE_KEY);
+      return (r === "1h" || r === "24h") ? r : "live";
+    } catch (e) { return "live"; }
+  }
+  function applyHostRange(rng, fetchNow) {
+    hostRange = (rng === "1h" || rng === "24h") ? rng : "live";
+    try {
+      if (hostRange === "live") localStorage.removeItem(HOST_RANGE_KEY);
+      else localStorage.setItem(HOST_RANGE_KEY, hostRange);
+    } catch (e) {}
+    rangeBtns.forEach(function (b) { b.classList.toggle("active", b.dataset.range === hostRange); });
+    if (hostRange !== "live" && fetchNow) fetchHostHistory();
+    else redrawAll();
+  }
+  function fetchHostHistory() {
+    if (hostRange === "live") return;
+    var reqRange = hostRange;
+    poll("/api/hosts/history?range=" + encodeURIComponent(reqRange), function (d) {
+      if (d && d.range === reqRange) {
+        hostHistory[reqRange] = d.hosts || {};
+        if (hostRange === reqRange) redrawAll();
+      }
+    });
+  }
+  rangeBtns.forEach(function (b) {
+    b.addEventListener("click", function () { applyHostRange(b.dataset.range, true); });
+  });
+  function savedNetMode() { try { return localStorage.getItem(NET_KEY) || "auto"; } catch (e) { return "auto"; } }
+  function saveNetMode(mode) {
+    try {
+      if (mode === "auto") localStorage.removeItem(NET_KEY);
+      else localStorage.setItem(NET_KEY, mode);
+    } catch (e) {}
+  }
+  function isHttps() { return window.location.protocol === "https:"; }
   function applyMode(mode) {
     root.dataset.theme = mode === "system" ? systemTheme() : mode;
     segBtns.forEach(function (b) { b.classList.toggle("active", b.dataset.mode === mode); });
@@ -52,16 +109,204 @@
     return d;
   }
 
+  // Fritsch-Carlson monotone cubic spline: smooth without overshoot on step spikes.
+  function monotonePath(p) {
+    var n = p.length;
+    if (n < 2) return "";
+    if (n === 2) return "M" + p[0][0].toFixed(2) + "," + p[0][1].toFixed(2) + "L" + p[1][0].toFixed(2) + "," + p[1][1].toFixed(2);
+    var dx = [], dy = [], m = [], t = new Array(n);
+    for (var i = 0; i < n - 1; i++) {
+      dx[i] = p[i + 1][0] - p[i][0];
+      dy[i] = p[i + 1][1] - p[i][1];
+      m[i] = dx[i] !== 0 ? dy[i] / dx[i] : 0;
+    }
+    t[0] = m[0];
+    t[n - 1] = m[n - 2];
+    for (var j = 1; j < n - 1; j++) {
+      if (m[j - 1] * m[j] <= 0) {
+        t[j] = 0;
+      } else {
+        var w1 = 2 * dx[j] + dx[j - 1];
+        var w2 = dx[j] + 2 * dx[j - 1];
+        t[j] = (w1 + w2) / (w1 / m[j - 1] + w2 / m[j]);
+      }
+    }
+    var d = "M" + p[0][0].toFixed(2) + "," + p[0][1].toFixed(2);
+    for (var k = 0; k < n - 1; k++) {
+      var step = dx[k] / 3;
+      var c1x = p[k][0] + step;
+      var c1y = p[k][1] + step * t[k];
+      var c2x = p[k + 1][0] - step;
+      var c2y = p[k + 1][1] - step * t[k + 1];
+      d += "C" + c1x.toFixed(2) + "," + c1y.toFixed(2) + " " + c2x.toFixed(2) + "," + c2y.toFixed(2) + " " + p[k + 1][0].toFixed(2) + "," + p[k + 1][1].toFixed(2);
+    }
+    return d;
+  }
+
+  function fmtVal(v, suffix) {
+    return (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1)) + (suffix || "");
+  }
+
+  function sparkStrokeColor(val, suffix) {
+    if (suffix === "%") {
+      if (val >= 90) return "var(--danger)";
+      if (val >= 75) return "var(--warn)";
+    }
+    return "var(--accent)";
+  }
+
+  function placeLiveDot(card) {
+    var liveDot = card.el.querySelector(".spark-live-dot");
+    if (!liveDot) return;
+    if (!card.drawn || !card.drawn.length) {
+      liveDot.classList.remove("visible");
+      return;
+    }
+    var rect = card.el.getBoundingClientRect();
+    if (!rect.width) return;
+    var lastPt = card.drawn[card.drawn.length - 1];
+    var sparkH = rect.height * 0.46;
+    liveDot.style.left = ((lastPt.x / 100) * rect.width) + "px";
+    liveDot.style.top = (rect.height - sparkH + (lastPt.y / 40) * sparkH) + "px";
+    liveDot.classList.add("visible");
+  }
+
+  function fmtTime(tsSec, withSec) {
+    var d = new Date(tsSec * 1000);
+    if (isNaN(d.getTime())) return "--:--";
+    return d.toLocaleTimeString("zh-CN", {
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: withSec ? "2-digit" : undefined
+    });
+  }
+
+  function cardPoints(card) {
+    if (hostRange === "live") return card.live;
+    var map = hostHistory[hostRange];
+    var pts = (map && card.id && map[card.id]) ? map[card.id] : [];
+    if (pts.length) return pts;
+    return card.live.length ? [card.live[card.live.length - 1]] : [];
+  }
+
   function draw(card) {
-    var arr = card.series;
-    if (!arr.length) return;
-    var lo = Math.min.apply(null, arr), hi = Math.max.apply(null, arr);
-    var span = Math.max(hi - lo, 6);
-    var pts = arr.map(function (v, i) { return [(i / (N - 1)) * 100, 36 - ((v - lo) / span) * 30]; });
-    var line = smoothPath(pts);
+    var raw = cardPoints(card);
     var svg = card.el.querySelector("svg");
-    svg.querySelector(".area").setAttribute("d", line + "L100,40 L0,40 Z");
-    svg.querySelector(".line").setAttribute("d", line);
+    if (!svg) return;
+    var peek = card.el.querySelector(".stat-peek");
+    if (!raw.length) {
+      svg.querySelector(".area").setAttribute("d", "");
+      svg.querySelector(".line").setAttribute("d", "");
+      card.drawn = [];
+      if (peek) { peek.textContent = ""; peek.classList.remove("has-stats"); }
+      placeLiveDot(card);
+      return;
+    }
+    var vals = raw.map(function (p) { return p[1]; });
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    var avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
+    var lastVal = vals[vals.length - 1];
+    var isPct = card.sparkSuffix === "%";
+    var yLo = (isPct && hi < 30) ? 0 : Math.max(0, lo - Math.max((hi - lo) * 0.15, 2));
+    var ySpan = Math.max(hi - yLo, isPct ? 20 : 6);
+    var yHi = yLo + ySpan;
+
+    var xMax = 98.5;
+    var pts;
+    if (hostRange === "live") {
+      var arr = raw.length === 1 ? [raw[0], raw[0]] : raw;
+      var denom = Math.max(arr.length - 1, 1);
+      pts = arr.map(function (p, i) {
+        var y = 36 - ((p[1] - yLo) / (yHi - yLo)) * 30;
+        return [(i / denom) * xMax, Math.max(4, Math.min(37, y))];
+      });
+      card.drawn = arr.map(function (p, i) {
+        return { ts: p[0], val: p[1], x: pts[i][0], y: pts[i][1] };
+      });
+    } else {
+      var winSec = hostRange === "24h" ? 86400 : 3600;
+      var tEnd = Math.max(Math.floor(Date.now() / 1000), raw[raw.length - 1][0]);
+      var tStart = tEnd - winSec;
+      var arrH = raw.slice();
+      pts = arrH.map(function (p) {
+        var x = Math.max(0, Math.min(xMax, ((p[0] - tStart) / winSec) * xMax));
+        var y = 36 - ((p[1] - yLo) / (yHi - yLo)) * 30;
+        return [x, Math.max(4, Math.min(37, y))];
+      });
+      if (pts.length === 1) {
+        pts = [[Math.max(0, pts[0][0] - 2), pts[0][1]], pts[0]];
+        arrH = [arrH[0], arrH[0]];
+      }
+      card.drawn = arrH.map(function (p, i) {
+        return { ts: p[0], val: p[1], x: pts[i][0], y: pts[i][1] };
+      });
+    }
+
+    var strokeColor = sparkStrokeColor(lastVal, card.sparkSuffix);
+    var stops = svg.querySelectorAll("stop");
+    if (stops.length >= 2) {
+      stops[0].setAttribute("stop-color", strokeColor);
+      stops[1].setAttribute("stop-color", strokeColor);
+    }
+    var lineEl = svg.querySelector(".line");
+    lineEl.setAttribute("stroke", strokeColor);
+    var liveDot = card.el.querySelector(".spark-live-dot");
+    var hoverDot = card.el.querySelector(".spark-dot");
+    var cursor = card.el.querySelector(".spark-cursor");
+    if (liveDot) liveDot.style.background = strokeColor;
+    if (hoverDot) hoverDot.style.background = strokeColor;
+    if (cursor) cursor.style.background = "color-mix(in srgb, " + strokeColor + " 45%, transparent)";
+
+    var line = monotonePath(pts);
+    var areaStartX = pts[0][0].toFixed(2);
+    var areaEndX = pts[pts.length - 1][0].toFixed(2);
+    svg.querySelector(".area").setAttribute("d", line + "L" + areaEndX + ",40 L" + areaStartX + ",40 Z");
+    lineEl.setAttribute("d", line);
+
+    if (peek) {
+      if (hostRange !== "live") {
+        peek.textContent = "均 " + fmtVal(avg, card.sparkSuffix) + " · 峰 " + fmtVal(hi, card.sparkSuffix);
+        peek.classList.add("has-stats");
+      } else {
+        peek.textContent = "";
+        peek.classList.remove("has-stats");
+      }
+    }
+    placeLiveDot(card);
+  }
+
+  function bindCardHover(card) {
+    var el = card.el;
+    var cursor = el.querySelector(".spark-cursor");
+    var dot = el.querySelector(".spark-dot");
+    var tip = el.querySelector(".spark-tip");
+    el.addEventListener("mousemove", function (e) {
+      if (!card.drawn || !card.drawn.length) return;
+      var rect = el.getBoundingClientRect();
+      var targetX = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100;
+      var bestIdx = 0, bestDist = Infinity;
+      for (var i = 0; i < card.drawn.length; i++) {
+        var dist = Math.abs(card.drawn[i].x - targetX);
+        if (dist < bestDist) { bestDist = dist; bestIdx = i; }
+      }
+      var pt = card.drawn[bestIdx];
+      var pxX = (pt.x / 100) * rect.width;
+      var sparkH = rect.height * 0.46;
+      var pxY = rect.height - sparkH + (pt.y / 40) * sparkH;
+      cursor.style.left = pxX + "px";
+      dot.style.left = pxX + "px";
+      dot.style.top = pxY + "px";
+      tip.textContent = fmtTime(pt.ts, hostRange === "live") + " · " + (card.sparkLabel || "负载") + " " + fmtVal(pt.val, card.sparkSuffix);
+      var tipW = tip.offsetWidth || 110;
+      var left = pxX - tipW / 2;
+      left = Math.max(10, Math.min(rect.width - tipW - 10, left));
+      tip.style.left = left + "px";
+      el.classList.add("hovering");
+    });
+    el.addEventListener("mouseleave", function () {
+      el.classList.remove("hovering");
+    });
   }
 
   function redrawAll() { cards.forEach(draw); }
@@ -85,18 +330,32 @@
     el.innerHTML =
       '<svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">' +
       '<defs><linearGradient id="g' + idx + '" x1="0" y1="0" x2="0" y2="1">' +
-      '<stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22"/>' +
+      '<stop offset="0%" stop-color="var(--accent)" stop-opacity="0.15"/>' +
       '<stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>' +
       '</linearGradient></defs>' +
       '<path class="area" fill="url(#g' + idx + ')" d=""></path>' +
-      '<path class="line" fill="none" stroke="var(--accent)" stroke-opacity="0.5" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linecap="round"></path>' +
+      '<path class="line" fill="none" stroke="var(--accent)" stroke-opacity="0.62" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linecap="round"></path>' +
       '</svg>' +
+      '<div class="spark-live-dot" aria-hidden="true"></div>' +
+      '<div class="spark-cursor" aria-hidden="true"></div>' +
+      '<div class="spark-dot" aria-hidden="true"></div>' +
+      '<div class="spark-tip" aria-hidden="true"></div>' +
       '<div class="content">' +
-      '<h3>' + esc(h.name) + '</h3>' +
-      '<div class="sub"><span class="sub-text">' + esc(h.sub) + '</span><span class="stale" hidden> · 数据过期</span></div>' +
+      '<div class="card-head"><h3>' + esc(h.name) + '</h3><a class="host-go" hidden target="_blank" rel="noopener noreferrer"></a></div>' +
+      '<div class="sub-row"><div class="sub"><span class="sub-text">' + esc(h.sub) + '</span><span class="stale" hidden> · 数据过期</span></div><div class="stat-peek" aria-hidden="true"></div></div>' +
       '<div class="metrics"></div>' +
       '</div>';
-    return { el: el, series: [], sig: "" };
+    var card = {
+      el: el,
+      id: h.id || "",
+      sparkLabel: h.spark_label || "负载",
+      sparkSuffix: h.spark_suffix != null ? h.spark_suffix : "%",
+      live: [],
+      drawn: [],
+      sig: ""
+    };
+    bindCardHover(card);
+    return card;
   }
 
   function mountSkeletonCard() {
@@ -142,13 +401,20 @@
     }
     [].forEach.call(box.children, function (cell, i) {
       var v = cell.querySelector(".v");
-      v.textContent = metrics[i] ? metrics[i].value : "—";
-      v.title = v.textContent;
+      var text = metrics[i] ? metrics[i].value : "—";
+      v.textContent = text;
+      v.title = text;
+      var num = /^(\d+(?:\.\d+)?)%$/.exec(text);
+      var pct = num ? parseFloat(num[1]) : NaN;
+      v.classList.toggle("danger", !isNaN(pct) && pct >= 90);
+      v.classList.toggle("warn", !isNaN(pct) && pct >= 75 && pct < 90);
     });
   }
 
   function renderHosts(d) {
+    lastHostsData = d;
     var list = d.hosts || [];
+    document.body.setAttribute("data-hosts", String(list.length || 3));
     var box = document.getElementById("hosts");
     if (cards.length !== list.length || (cards[0] && cards[0].sig === "skel")) {
       box.innerHTML = "";
@@ -164,13 +430,18 @@
       card.el.querySelector(".sub-text").textContent = h.sub || "";
       card.el.querySelector(".stale").hidden = !h.stale;
       if (h.stale) anyStale = true;
+      card.id = h.id || card.id;
+      if (h.spark_label) card.sparkLabel = h.spark_label;
+      if (h.spark_suffix != null) card.sparkSuffix = h.spark_suffix;
+      updateHostGo(card, h);
       renderMetrics(card, h.metrics || []);
       if (typeof h.spark === "number") {
-        if (!card.series.length) {
-          for (var k = 0; k < N; k++) card.series.push(h.spark);
+        var nowSec = Math.floor(Date.now() / 1000);
+        if (!card.live.length) {
+          for (var k = N - 1; k >= 0; k--) card.live.push([nowSec - k * 2, h.spark]);
         } else {
-          card.series.push(h.spark);
-          if (card.series.length > N) card.series.shift();
+          card.live.push([nowSec, h.spark]);
+          if (card.live.length > N) card.live.shift();
         }
         draw(card);
       }
@@ -265,14 +536,316 @@
     updateStatus();
   }
 
+  function detectHostHint(profiles) {
+    var host = window.location.hostname || "";
+    for (var i = 0; i < profiles.length; i++) {
+      var pats = profiles[i].host_patterns || [];
+      for (var j = 0; j < pats.length; j++) {
+        try {
+          if (new RegExp(pats[j], "i").test(host)) return profiles[i].id;
+        } catch (e) {}
+      }
+    }
+    return "";
+  }
+
+  function profileMeta(netId) {
+    return netState.byId[netId] || null;
+  }
+
+  function epShort(ep) {
+    var p = profileMeta(ep.net);
+    return (p && p.short) || ep.label || ep.net;
+  }
+
+  function epPriority(netId) {
+    var p = profileMeta(netId);
+    return p && typeof p.priority === "number" ? p.priority : 50;
+  }
+
+  function routeBadge(ep, fallback) {
+    var shortName = epShort(ep);
+    var st = netState.states[ep.net];
+    if (fallback) return "回退 · " + shortName;
+    if (st && st.status === "ok" && typeof st.rttMs === "number" && ep.net !== "public") {
+      return shortName + " · " + st.rttMs + "ms";
+    }
+    return shortName;
+  }
+
+  function pickFallbackEndpoint(endpoints) {
+    var httpsCtx = isHttps();
+    var copy = endpoints.slice().sort(function (a, b) {
+      if (httpsCtx) {
+        if (a.net === "public" && b.net !== "public") return -1;
+        if (b.net === "public" && a.net !== "public") return 1;
+        var vpnScore = { tailscale: 1, easytier: 2 };
+        var sa = vpnScore[a.net] || 10 + epPriority(a.net);
+        var sb = vpnScore[b.net] || 10 + epPriority(b.net);
+        if (sa !== sb) return sa - sb;
+      }
+      if (a.net === netState.hostHintNet && b.net !== netState.hostHintNet) return -1;
+      if (b.net === netState.hostHintNet && a.net !== netState.hostHintNet) return 1;
+      return epPriority(a.net) - epPriority(b.net);
+    });
+    return copy[0];
+  }
+
+  function resolveEndpoint(endpoints) {
+    if (!endpoints || !endpoints.length) return null;
+    if (endpoints.length === 1) {
+      var only = endpoints[0];
+      var onlyMulti = netState.profiles.length > 0 && only.net !== "default";
+      return { ep: only, badge: onlyMulti ? routeBadge(only, false) : "", fallback: false, showRoute: onlyMulti };
+    }
+    if (!netState.profiles.length) {
+      return { ep: endpoints[0], badge: "", fallback: false, showRoute: false };
+    }
+
+    var mode = netState.mode || "auto";
+    var i;
+    if (mode !== "auto") {
+      for (i = 0; i < endpoints.length; i++) {
+        if (endpoints[i].net === mode) {
+          return { ep: endpoints[i], badge: routeBadge(endpoints[i], false), fallback: false, showRoute: true };
+        }
+      }
+      var okFallback = [];
+      for (i = 0; i < endpoints.length; i++) {
+        var fst = netState.states[endpoints[i].net];
+        if (fst && fst.status === "ok") {
+          okFallback.push({ ep: endpoints[i], key: epPriority(endpoints[i].net) * 1000 + (fst.rttMs || 0) });
+        }
+      }
+      if (okFallback.length) {
+        okFallback.sort(function (a, b) { return a.key - b.key; });
+        return { ep: okFallback[0].ep, badge: routeBadge(okFallback[0].ep, true), fallback: true, showRoute: true };
+      }
+      var fb = pickFallbackEndpoint(endpoints);
+      return { ep: fb, badge: routeBadge(fb, true), fallback: true, showRoute: true };
+    }
+
+    var reachable = [];
+    for (i = 0; i < endpoints.length; i++) {
+      var ep = endpoints[i];
+      var st = netState.states[ep.net];
+      if (st && st.status === "ok") {
+        var hintBias = ep.net === netState.hostHintNet ? -0.1 : 0;
+        reachable.push({ ep: ep, key: epPriority(ep.net) * 1000 + (st.rttMs || 0) + hintBias });
+      }
+    }
+    if (reachable.length) {
+      reachable.sort(function (a, b) { return a.key - b.key; });
+      return { ep: reachable[0].ep, badge: routeBadge(reachable[0].ep, false), fallback: false, showRoute: true };
+    }
+
+    var guess = pickFallbackEndpoint(endpoints);
+    var warnMixed = netState.probed && isHttps() && guess.net !== "public";
+    return { ep: guess, badge: routeBadge(guess, warnMixed), fallback: warnMixed, showRoute: true };
+  }
+
+  function updateHostGo(card, h) {
+    var link = card.el.querySelector(".host-go");
+    if (!link) return;
+    var res = resolveEndpoint(h.endpoints || []);
+    if (!res) {
+      link.hidden = true;
+      return;
+    }
+    link.hidden = false;
+    link.href = res.ep.href;
+    link.textContent = (res.showRoute && res.badge ? "管理 · " + epShort(res.ep) : "管理") + " ↗";
+    link.title = res.ep.label + " · " + res.ep.href;
+  }
+
+  function renderNetControls() {
+    var seg = document.getElementById("net-mode-seg");
+    var probeBtn = document.getElementById("net-probe-btn");
+    var note = document.getElementById("net-route-note");
+    if (!netState.profiles.length) {
+      seg.hidden = true;
+      probeBtn.hidden = true;
+      note.hidden = true;
+      return;
+    }
+    var sig = netState.profiles.map(function (p) { return p.id + ":" + p.short; }).join("|");
+    if (sig !== netState.sig) {
+      var btns = ['<button type="button" data-net="auto">自动</button>'];
+      netState.profiles.forEach(function (p) {
+        btns.push('<button type="button" data-net="' + esc(p.id) + '" title="' + esc(p.label) + '">' + esc(p.short) + '</button>');
+      });
+      seg.innerHTML = btns.join("");
+      netState.sig = sig;
+      [].forEach.call(seg.querySelectorAll("button"), function (btn) {
+        btn.addEventListener("click", function () {
+          var next = btn.dataset.net;
+          netState.mode = next;
+          saveNetMode(next);
+          renderNetControls();
+          reapplyRoutes();
+          if (next === "auto" && (!netState.probed || Date.now() - netState.lastProbeAt > REPROBE_STALE_MS)) {
+            runNetProbe(false);
+          }
+        });
+      });
+    }
+    if (netState.mode !== "auto" && !netState.byId[netState.mode]) {
+      netState.mode = "auto";
+      saveNetMode("auto");
+    }
+    [].forEach.call(seg.querySelectorAll("button"), function (btn) {
+      btn.classList.toggle("active", btn.dataset.net === netState.mode);
+    });
+    seg.hidden = false;
+    probeBtn.hidden = false;
+    updateNetNote();
+  }
+
+  function updateNetNote() {
+    var note = document.getElementById("net-route-note");
+    if (!netState.profiles.length) {
+      note.hidden = true;
+      return;
+    }
+    note.hidden = false;
+    if (netState.mode !== "auto") {
+      var p = profileMeta(netState.mode);
+      note.textContent = "已锁定 · " + (p ? p.label : netState.mode);
+      return;
+    }
+    if (netState.probing) {
+      note.textContent = "正在探测本机可用网络…";
+      return;
+    }
+    var okParts = [];
+    var hasMixed = false;
+    netState.profiles.forEach(function (p) {
+      var st = netState.states[p.id];
+      if (!st) return;
+      if (st.status === "ok" && p.id !== "public") {
+        okParts.push(p.label + " " + st.rttMs + "ms");
+      } else if (st.status === "blocked-mixed") {
+        hasMixed = true;
+      }
+    });
+    if (hasMixed && !okParts.length) {
+      note.textContent = "HTTPS 入口受限未探测内网 · 可点上方切换或卡片徽章直跳";
+      return;
+    }
+    if (okParts.length) {
+      note.textContent = "已优选 · " + okParts.join(" · ");
+      return;
+    }
+    var pubSt = netState.states["public"];
+    if (pubSt && pubSt.status === "ok") {
+      note.textContent = "当前仅公网可达 · 无内网直连";
+      return;
+    }
+    note.textContent = netState.probed ? "暂未探测到可达平面 · 使用默认路线" : "按访问入口推断路线";
+  }
+
+  function probeOne(url) {
+    if (!url) return Promise.resolve({ reachable: false, rttMs: null, status: "down" });
+    if (isHttps() && /^http:\/\//i.test(url)) {
+      return Promise.resolve({ reachable: false, rttMs: null, status: "blocked-mixed" });
+    }
+    var t0 = (window.performance && performance.now) ? performance.now() : Date.now();
+    var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var timer = null;
+    if (ctrl) {
+      timer = setTimeout(function () { ctrl.abort(); }, PROBE_TIMEOUT_MS);
+    }
+    var opts = { mode: "no-cors", cache: "no-store" };
+    if (ctrl) opts.signal = ctrl.signal;
+    return fetch(url, opts).then(function () {
+      if (timer) clearTimeout(timer);
+      var now = (window.performance && performance.now) ? performance.now() : Date.now();
+      return { reachable: true, rttMs: Math.max(1, Math.round(now - t0)), status: "ok" };
+    }).catch(function () {
+      if (timer) clearTimeout(timer);
+      return { reachable: false, rttMs: null, status: "down" };
+    });
+  }
+
+  function runNetProbe(force) {
+    if (!netState.profiles.length || netState.probing) return;
+    if (!force && netState.probed && (Date.now() - netState.lastProbeAt < 5000)) return;
+    var btn = document.getElementById("net-probe-btn");
+    netState.probing = true;
+    btn.classList.add("spinning");
+    updateNetNote();
+
+    Promise.all(netState.profiles.map(function (p) {
+      return probeOne(p.probe_url).then(function (res) {
+        return { id: p.id, res: res };
+      });
+    })).then(function (results) {
+      results.forEach(function (r) { netState.states[r.id] = r.res; });
+      netState.probing = false;
+      netState.probed = true;
+      netState.lastProbeAt = Date.now();
+      btn.classList.remove("spinning");
+      updateNetNote();
+      reapplyRoutes();
+    });
+  }
+
+  function reapplyRoutes() {
+    if (lastHostsData) {
+      (lastHostsData.hosts || []).forEach(function (h, i) {
+        if (cards[i]) updateHostGo(cards[i], h);
+      });
+    }
+    if (lastServicesData) renderServices(lastServicesData);
+  }
+
+  function syncProfiles(profiles) {
+    if (!Array.isArray(profiles)) return;
+    var sig = profiles.map(function (p) { return p.id + ":" + p.probe_url + ":" + p.priority; }).join("|");
+    var oldSig = netState.profiles.map(function (p) { return p.id + ":" + p.probe_url + ":" + p.priority; }).join("|");
+    netState.profiles = profiles;
+    netState.byId = {};
+    profiles.forEach(function (p) { netState.byId[p.id] = p; });
+    netState.hostHintNet = detectHostHint(profiles);
+    renderNetControls();
+    if (profiles.length && sig !== oldSig) {
+      netState.probed = false;
+      if (lastHostsData) {
+        (lastHostsData.hosts || []).forEach(function (h, i) {
+          if (cards[i]) updateHostGo(cards[i], h);
+        });
+      }
+      runNetProbe(true);
+    }
+  }
+
   function renderServices(d) {
+    lastServicesData = d;
+    syncProfiles(d.profiles || []);
     var list = d.services || [];
     if (!list.length) return;  // nothing sampled yet: leave the skeletons in place
     document.getElementById("services").innerHTML = list.map(function (s) {
+      var eps = (s.endpoints && s.endpoints.length)
+        ? s.endpoints
+        : (s.href ? [{ net: "default", label: "直达", href: s.href }] : []);
+      var res = resolveEndpoint(eps);
+      var mainHref = res ? res.ep.href : (s.href || "");
       var label = '<span class="name">' + esc(s.name) + '</span><span class="desc">' + esc(s.desc) + '</span>';
-      var inner = s.href ? '<a href="' + esc(s.href) + '">' + label + '</a>' : label;
-      return '<div class="service"><span>' + inner + '</span><span class="meta' +
-        (s.up ? '' : ' stale') + '">' + esc(s.meta) + '</span></div>';
+      var inner = mainHref
+        ? '<a class="svc-main" href="' + esc(mainHref) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>'
+        : '<span class="svc-main">' + label + '</span>';
+
+      var alts = eps.filter(function (ep) { return !res || ep.href !== res.ep.href; });
+      var pillsHtml = alts.length
+        ? '<span class="svc-pills">' + alts.map(function (ep) {
+          return '<a class="svc-pill" href="' + esc(ep.href) + '" target="_blank" rel="noopener noreferrer" title="' + esc(ep.label + ' · ' + ep.href) + '">' + esc(epShort(ep)) + '</a>';
+        }).join("") + '</span>'
+        : "";
+      var routeHtml = (res && res.showRoute && res.badge)
+        ? '<span class="svc-route' + (res.fallback ? ' fallback' : '') + '">' + esc(res.badge) + '</span>'
+        : "";
+      var metaHtml = '<span class="meta' + (s.up ? '' : ' stale') + '">' + esc(s.meta) + '</span>';
+      return '<div class="service">' + inner + '<div class="svc-right">' + pillsHtml + routeHtml + metaHtml + '</div></div>';
     }).join("");
     state.serviceDown = list.some(function (s) { return !s.up; });
     updateStatus();
@@ -306,20 +879,37 @@
   document.getElementById("ag-refresh").addEventListener("click", function () {
     spin(this, "/api/adguard", renderAg);
   });
+  document.getElementById("net-probe-btn").addEventListener("click", function () {
+    runNetProbe(true);
+  });
+  window.addEventListener("resize", function () {
+    cards.forEach(placeLiveDot);
+  });
+  window.addEventListener("online", function () {
+    if (netState.mode === "auto") runNetProbe(true);
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && netState.mode === "auto" && (Date.now() - netState.lastProbeAt > REPROBE_STALE_MS)) {
+      runNetProbe(false);
+    }
+  });
   document.getElementById("ag-switch").addEventListener("click", function () {
     showToast("只读展示：控制开关需要先给页面加访问保护");
   });
 
   applyMode(savedMode());
+  applyHostRange(hostRange, false);
   document.getElementById("clock").textContent = clockText();
   showSkeletons();
 
   poll("/api/hosts", renderHosts);
+  if (hostRange !== "live") fetchHostHistory();
   poll("/api/easytier", renderNet);
   poll("/api/adguard", renderAg);
   poll("/api/services", renderServices);
 
   setInterval(function () { poll("/api/hosts", renderHosts); }, 2000);
+  setInterval(function () { if (hostRange !== "live") fetchHostHistory(); }, 30000);
   setInterval(function () { document.getElementById("clock").textContent = clockText(); }, 2000);
   setInterval(function () { poll("/api/easytier", renderNet); }, 10000);
   setInterval(function () { poll("/api/adguard", renderAg); }, 10000);

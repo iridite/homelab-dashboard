@@ -28,12 +28,18 @@ CONTENT_TYPES = {
     "index.html": "text/html; charset=utf-8",
     "app.css": "text/css; charset=utf-8",
     "app.js": "application/javascript; charset=utf-8",
+    "favicon.svg": "image/svg+xml",
+    "favicon.ico": "image/x-icon",
+    "apple-touch-icon.png": "image/png",
 }
 STATIC_ROUTES = {
     "/": "index.html",
     "/index.html": "index.html",
     "/app.css": "app.css",
     "/app.js": "app.js",
+    "/favicon.svg": "favicon.svg",
+    "/favicon.ico": "favicon.ico",
+    "/apple-touch-icon.png": "apple-touch-icon.png",
 }
 
 
@@ -197,12 +203,25 @@ def norm_host(cfg, data):
         else:
             value = "—" if raw is None else fmt_num(raw) + m.get("suffix", "")
         metrics.append({"label": m["label"], "value": value})
-    spark = pick(data, cfg.get("spark", "cpu.total"))
+    spark_field = cfg.get("spark", "cpu.total")
+    spark = pick(data, spark_field)
     try:
         spark = float(spark)
     except (TypeError, ValueError):
         spark = None
-    return {"metrics": metrics, "spark": spark}
+    spark_label = "负载"
+    spark_suffix = "%"
+    for m in cfg.get("metrics", []):
+        if m.get("field") == spark_field:
+            spark_label = m.get("label") or spark_label
+            spark_suffix = m.get("suffix", "")
+            break
+    return {
+        "metrics": metrics,
+        "spark": spark,
+        "spark_label": spark_label,
+        "spark_suffix": spark_suffix,
+    }
 
 
 def easytier_build(integ):
@@ -353,6 +372,47 @@ def adguard_build(integ, now=None):
     }
 
 
+def normalize_endpoints(item):
+    """Return cleaned multi-network endpoint dicts, falling back to legacy href."""
+    raw = item.get("endpoints")
+    if isinstance(raw, list):
+        out = []
+        for ep in raw:
+            if not isinstance(ep, dict):
+                continue
+            href = str(ep.get("href") or "").strip()
+            if not href:
+                continue
+            net = str(ep.get("net") or "default")
+            out.append({
+                "net": net,
+                "label": str(ep.get("label") or net or "直达"),
+                "href": href,
+            })
+        return out
+    href = str(item.get("href") or "").strip()
+    if href:
+        return [{"net": "default", "label": "直达", "href": href}]
+    return []
+
+
+def normalize_profiles(raw):
+    """Return public network-profile descriptors for client-side route selection."""
+    out = []
+    for p in raw or []:
+        if not isinstance(p, dict) or not p.get("id"):
+            continue
+        out.append({
+            "id": str(p["id"]),
+            "label": str(p.get("label") or p["id"]),
+            "short": str(p.get("short") or p.get("label") or p["id"]),
+            "priority": int(p.get("priority") or 50),
+            "host_patterns": [str(pat) for pat in (p.get("host_patterns") or []) if pat],
+            "probe_url": str(p.get("probe_url") or ""),
+        })
+    return out
+
+
 def services_build(services):
     out = []
     for s in services:
@@ -363,10 +423,14 @@ def services_build(services):
                 meta, up = "%d ms" % int(round((time.time() - start) * 1000)), True
         except OSError:
             meta, up = "离线", False
+        endpoints = normalize_endpoints(s)
+        href = str(s.get("href") or "") or (endpoints[0]["href"] if endpoints else "")
         out.append({
+            "id": str(s.get("id") or ""),
             "name": s["name"],
             "desc": s.get("desc", ""),
-            "href": s.get("href", ""),
+            "href": href,
+            "endpoints": endpoints,
             "meta": meta,
             "up": up,
         })
@@ -396,20 +460,154 @@ def sources():
             integ = cfg.get("integrations", {})
             built = {}
             for h in cfg.get("hosts", []):
+                timeout = float(h.get("timeout") or 3)
+                ttl = float(h.get("ttl") if h.get("ttl") is not None else 1.5)
                 built["host:" + h["id"]] = Source(
-                    "host-" + h["id"], lambda h=h: fetch_json(h["url"]), ttl=1.5)
+                    "host-" + h["id"],
+                    lambda h=h, timeout=timeout: fetch_json(h["url"], timeout=timeout),
+                    ttl=ttl,
+                )
             built["easytier"] = Source(
                 "easytier", lambda: easytier_build(integ.get("easytier", {})), ttl=5)
             built["adguard"] = Source(
                 "adguard", lambda: adguard_build(integ.get("adguard", {})), ttl=10)
-            built["services"] = Source(
+            svc_src = Source(
                 "services", lambda: services_build(cfg.get("services", [])), ttl=30)
+            try:
+                if svc_src.saved and os.path.getmtime(CONFIG_PATH) > svc_src.saved:
+                    svc_src.data, svc_src.saved = None, 0.0
+            except OSError:
+                pass
+            built["services"] = svc_src
             _sources = built
         return _sources
 
 
+class HostHistory:
+    """Lightweight 1-minute ring buffer for 24h host sparkline history."""
+
+    WINDOW_S = 86400
+    STEP_S = 60
+
+    def __init__(self, state_dir=None):
+        self.state_dir = state_dir if state_dir is not None else STATE_DIR
+        self.lock = threading.Lock()
+        self.series = {}  # host_id -> list of [ts_minute, value]
+        self._last_save = 0.0
+        self._dirty = False
+        self._load()
+
+    def _path(self):
+        return os.path.join(self.state_dir, "host-history.json")
+
+    def _load(self):
+        try:
+            with open(self._path(), encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                hosts = raw.get("hosts", raw)
+                if isinstance(hosts, dict):
+                    cleaned = {}
+                    for hid, pts in hosts.items():
+                        if isinstance(pts, list):
+                            cleaned[str(hid)] = [
+                                [int(p[0]), float(p[1])]
+                                for p in pts
+                                if isinstance(p, (list, tuple)) and len(p) >= 2
+                            ]
+                    self.series = cleaned
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def _save_locked(self, now):
+        try:
+            os.makedirs(self.state_dir, exist_ok=True)
+            tmp = self._path() + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"updated": int(now), "hosts": self.series}, f, separators=(",", ":"))
+            os.replace(tmp, self._path())
+            self._last_save = now
+            self._dirty = False
+        except OSError:
+            pass
+
+    def record(self, host_id, value, now=None):
+        if value is None:
+            return
+        try:
+            val = round(float(value), 2)
+        except (TypeError, ValueError):
+            return
+        now = time.time() if now is None else float(now)
+        bucket = int(now // self.STEP_S) * self.STEP_S
+        cutoff = bucket - self.WINDOW_S
+        with self.lock:
+            pts = self.series.setdefault(str(host_id), [])
+            new_bucket = False
+            if pts and pts[-1][0] == bucket:
+                pts[-1][1] = val
+            elif pts and pts[-1][0] > bucket:
+                # Out-of-order timestamp: replace matching bucket or ignore stale
+                for p in reversed(pts):
+                    if p[0] == bucket:
+                        p[1] = val
+                        break
+            else:
+                pts.append([bucket, val])
+                new_bucket = True
+            if pts and pts[0][0] < cutoff:
+                pts[:] = [p for p in pts if p[0] >= cutoff]
+            self._dirty = True
+            if new_bucket or (now - self._last_save >= self.STEP_S):
+                self._save_locked(now)
+
+    def query(self, range_name="1h", host_ids=None, now=None):
+        now = time.time() if now is None else float(now)
+        if range_name == "24h":
+            span_s, agg_s = 86400, 900  # 15-minute buckets -> up to 96 points
+        else:
+            range_name = "1h"
+            span_s, agg_s = 3600, 60  # 1-minute buckets -> up to 60 points
+        cutoff = int((now - span_s) // self.STEP_S) * self.STEP_S
+        with self.lock:
+            keys = list(host_ids) if host_ids is not None else list(self.series.keys())
+            out = {}
+            for hid in keys:
+                pts = [p for p in self.series.get(str(hid), []) if p[0] >= cutoff]
+                if agg_s <= self.STEP_S:
+                    out[str(hid)] = [[p[0], round(p[1], 1)] for p in pts]
+                else:
+                    buckets = {}
+                    for ts, v in pts:
+                        b = (ts // agg_s) * agg_s
+                        acc = buckets.get(b)
+                        if acc is None:
+                            buckets[b] = [v, 1]
+                        else:
+                            acc[0] += v
+                            acc[1] += 1
+                    out[str(hid)] = [
+                        [b, round(buckets[b][0] / buckets[b][1], 1)]
+                        for b in sorted(buckets)
+                    ]
+        return {"updated": now_iso(), "range": range_name, "hosts": out}
+
+
+_history = None
+_history_lock = threading.Lock()
+
+
+def history():
+    global _history
+    with _history_lock:
+        if _history is None:
+            _history = HostHistory()
+        return _history
+
+
 def api_hosts():
     cfg = config()
+    hist = history()
     hosts = []
     for h in cfg.get("hosts", []):
         src = sources().get("host:" + h["id"])
@@ -423,11 +621,36 @@ def api_hosts():
             "stale": stale,
             "age_s": age,
         }
+        endpoints = normalize_endpoints(h)
+        if endpoints:
+            entry["endpoints"] = endpoints
         entry.update(norm_host(h, data))
         entry["stale"] = stale
         entry["age_s"] = age
+        if not stale and entry["spark"] is not None:
+            hist.record(h["id"], entry["spark"])
         hosts.append(entry)
     return {"updated": now_iso(), "hosts": hosts}
+
+
+def api_hosts_history(range_name="1h"):
+    cfg = config()
+    ids = [h["id"] for h in cfg.get("hosts", [])]
+    return history().query(range_name=range_name, host_ids=ids)
+
+
+def start_history_sampler(interval_s=60):
+    def _loop():
+        while True:
+            try:
+                api_hosts()
+            except Exception as exc:
+                sys.stderr.write("history sampler error: %r\n" % (exc,))
+            time.sleep(interval_s)
+
+    t = threading.Thread(target=_loop, name="host-history-sampler", daemon=True)
+    t.start()
+    return t
 
 
 def _merge(name, defaults):
@@ -470,8 +693,13 @@ def api_adguard():
 
 
 def api_services():
+    cfg = config()
     data, _stale, _age = sources()["services"].get()
-    return {"updated": now_iso(), "services": data or []}
+    return {
+        "updated": now_iso(),
+        "profiles": normalize_profiles(cfg.get("network_profiles")),
+        "services": data or [],
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -483,12 +711,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._head_only = False
-        path = urllib.parse.urlsplit(self.path).path
+        parts = urllib.parse.urlsplit(self.path)
+        path = parts.path
         try:
             if path in STATIC_ROUTES:
                 return self._static(STATIC_ROUTES[path])
             if path == "/healthz":
                 return self._json({"ok": True, "config": os.path.exists(CONFIG_PATH), "time": now_iso()})
+            if path == "/api/hosts/history":
+                qs = urllib.parse.parse_qs(parts.query)
+                rng = (qs.get("range") or ["1h"])[0]
+                return self._json(api_hosts_history(rng))
             route = {
                 "/api/hosts": api_hosts,
                 "/api/easytier": api_easytier,
@@ -560,6 +793,7 @@ def main():
     cfg = config()
     bind = os.environ.get("HOMELAB_BIND") or cfg.get("bind") or "127.0.0.1"
     port = int(os.environ.get("HOMELAB_PORT") or cfg.get("port") or 19998)
+    start_history_sampler(60)
     server = ThreadingHTTPServer((bind, port), Handler)
     print("homelab-dashboard on http://%s:%d" % (bind, port), flush=True)
     try:

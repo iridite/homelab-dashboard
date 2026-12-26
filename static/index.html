@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Homelab</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <script>
   // Apply the theme before first paint to avoid a flash.
   (function () {
@@ -30,7 +33,14 @@
     </div>
   </header>
 
-  <h2>主机 (Hosts)</h2>
+  <div class="hosts-head">
+    <h2>主机 (Hosts)</h2>
+    <div class="net-seg" id="host-range-seg" role="group" aria-label="主机曲线时间范围">
+      <button type="button" data-range="live" class="active">实时</button>
+      <button type="button" data-range="1h">1H</button>
+      <button type="button" data-range="24h">24H</button>
+    </div>
+  </div>
   <div class="hosts" id="hosts"></div>
 
   <h2>网络 (Network)</h2>
@@ -89,7 +99,18 @@
     </div>
   </div>
 
-  <h2>服务 (Services)</h2>
+  <div class="svc-head">
+    <div>
+      <h2>服务 (Services)</h2>
+      <div class="svc-net-note" id="net-route-note" hidden></div>
+    </div>
+    <div class="hdr-right svc-controls">
+      <div class="net-seg" id="net-mode-seg" role="group" aria-label="访问网络模式" hidden></div>
+      <button id="net-probe-btn" class="theme-btn" type="button" aria-label="重新测速" title="重新测速" hidden>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+      </button>
+    </div>
+  </div>
   <div class="service-row" id="services"></div>
 
   <div class="foot">主机每 2 秒刷新，网络与 DNS 每 10 秒 · 明暗自适应浏览器，可用右上角按钮切换</div>

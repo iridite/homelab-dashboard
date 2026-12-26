@@ -194,6 +194,174 @@ class ServicesTest(unittest.TestCase):
         self.assertFalse(down["up"])
         self.assertEqual(down["meta"], "离线")
 
+    def test_legacy_service_compat(self):
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        cfg = [{"name": "Legacy", "desc": "old", "href": "https://legacy.example/", "check": ["127.0.0.1", port]}]
+        try:
+            out = daemon.services_build(cfg)[0]
+            self.assertEqual(out["href"], "https://legacy.example/")
+            self.assertEqual(
+                out["endpoints"],
+                [{"net": "default", "label": "直达", "href": "https://legacy.example/"}],
+            )
+        finally:
+            srv.close()
+
+    def test_multi_endpoint_service(self):
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        cfg = [{
+            "id": "openalice",
+            "name": "OpenAlice",
+            "desc": "AI",
+            "check": ["127.0.0.1", port],
+            "endpoints": [
+                {"net": "campus-lan", "label": "办公网", "href": "http://192.0.2.20:47330/"},
+                {"net": "easytier", "label": "EasyTier", "href": "http://198.51.100.20:47330/"},
+                {"net": "empty", "label": "skip", "href": ""},
+            ],
+        }]
+        try:
+            out = daemon.services_build(cfg)[0]
+            self.assertEqual(out["id"], "openalice")
+            self.assertEqual(out["href"], "http://192.0.2.20:47330/")
+            self.assertEqual(len(out["endpoints"]), 2)
+            self.assertTrue(out["up"])
+        finally:
+            srv.close()
+
+    def test_api_profiles_and_host_endpoints(self):
+        cfg_data = {
+            "network_profiles": [
+                {
+                    "id": "home-lan",
+                    "label": "家里 LAN",
+                    "short": "家",
+                    "priority": 10,
+                    "host_patterns": ["^192\\.168\\.1\\."],
+                    "probe_url": "http://192.168.1.10:19998/healthz",
+                }
+            ],
+            "hosts": [
+                {
+                    "id": "nas",
+                    "name": "NAS",
+                    "url": "http://127.0.0.1:61208/api/4/all",
+                    "timeout": 7,
+                    "ttl": 5,
+                    "metrics": [],
+                },
+                {
+                    "id": "router",
+                    "name": "CR660x",
+                    "url": "http://127.0.0.1:18080/api/status.json",
+                    "endpoints": [
+                        {"net": "home-lan", "label": "直连", "href": "http://192.168.1.1/"},
+                    ],
+                    "metrics": [],
+                },
+            ],
+            "services": [],
+        }
+
+        class FakeSource:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def get(self):
+                return self.payload, False, 0
+
+        old_cfg, old_src = daemon._config, daemon._sources
+        try:
+            daemon._config = cfg_data
+            daemon._sources = {
+                "host:nas": FakeSource({"cpu": {"total": 1.0}}),
+                "host:router": FakeSource({"status": "Online"}),
+                "services": FakeSource([]),
+            }
+            svc_resp = daemon.api_services()
+            self.assertEqual(len(svc_resp["profiles"]), 1)
+            self.assertEqual(svc_resp["profiles"][0]["id"], "home-lan")
+
+            host_resp = daemon.api_hosts()
+            self.assertNotIn("endpoints", host_resp["hosts"][0])
+            self.assertEqual(host_resp["hosts"][1]["endpoints"][0]["href"], "http://192.168.1.1/")
+
+            cfg_data_no_profiles = dict(cfg_data)
+            del cfg_data_no_profiles["network_profiles"]
+            daemon._config = cfg_data_no_profiles
+            self.assertEqual(daemon.api_services()["profiles"], [])
+        finally:
+            daemon._config, daemon._sources = old_cfg, old_src
+
+
+class FaviconStaticTest(unittest.TestCase):
+    def test_favicon_routes_and_files(self):
+        expected = {
+            "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+            "/favicon.ico": ("favicon.ico", "image/x-icon"),
+            "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+        }
+        for route, (filename, ctype) in expected.items():
+            self.assertEqual(daemon.STATIC_ROUTES.get(route), filename)
+            self.assertEqual(daemon.CONTENT_TYPES.get(filename), ctype)
+            fpath = os.path.join(daemon.STATIC_DIR, filename)
+            self.assertTrue(os.path.isfile(fpath), fpath)
+            self.assertGreater(os.path.getsize(fpath), 0, fpath)
+
+        with open(os.path.join(daemon.STATIC_DIR, "index.html"), encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn('href="/favicon.svg"', html)
+        self.assertIn('href="/favicon.ico"', html)
+        self.assertIn('href="/apple-touch-icon.png"', html)
+
+
+class HostHistoryTest(unittest.TestCase):
+    def test_record_persist_prune_and_query(self):
+        base = 1798300800  # exact minute boundary
+        with tempfile.TemporaryDirectory() as tmp:
+            h = daemon.HostHistory(state_dir=tmp)
+            # Old point (>24h ago) should be pruned once newer points arrive
+            h.record("nas", 5.0, now=base - 90000)
+            # Two writes inside the same minute overwrite cleanly
+            h.record("nas", 10.0, now=base - 1800 + 5)
+            h.record("nas", 14.0, now=base - 1800 + 40)
+            # Another point 15 minutes later
+            h.record("nas", 20.0, now=base - 900 + 10)
+            h.record("nas", 30.0, now=base - 840 + 10)  # same 15m bucket as -900
+
+            # Reload from disk
+            h2 = daemon.HostHistory(state_dir=tmp)
+            q1h = h2.query("1h", host_ids=["nas", "router"], now=base)
+            self.assertEqual(q1h["range"], "1h")
+            self.assertEqual(q1h["hosts"]["nas"], [
+                [base - 1800, 14.0],
+                [base - 900, 20.0],
+                [base - 840, 30.0],
+            ])
+            self.assertEqual(q1h["hosts"]["router"], [])
+
+            q24h = h2.query("24h", host_ids=["nas"], now=base)
+            self.assertEqual(q24h["range"], "24h")
+            # 15-minute buckets: -1800 -> 14.0, -900 -> avg(20.0, 30.0) = 25.0
+            self.assertEqual(q24h["hosts"]["nas"], [
+                [base - 1800, 14.0],
+                [base - 900, 25.0],
+            ])
+
+    def test_norm_host_spark_metadata(self):
+        out = daemon.norm_host(HOST_CFG, load("glances.json"))
+        self.assertEqual(out["spark_label"], "CPU")
+        self.assertEqual(out["spark_suffix"], "%")
+        out_r = daemon.norm_host(ROUTER_CFG, load("router.json"))
+        self.assertEqual(out_r["spark_label"], "内存")
+        self.assertEqual(out_r["spark_suffix"], "%")
+
 
 if __name__ == "__main__":
     unittest.main()

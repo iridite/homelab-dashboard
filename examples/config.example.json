@@ -1,6 +1,24 @@
 {
   "bind": "127.0.0.1",
   "port": 19998,
+  "network_profiles": [
+    {
+      "id": "lan",
+      "label": "内网直连",
+      "short": "直连",
+      "priority": 10,
+      "host_patterns": ["^192\\.168\\.1\\."],
+      "probe_url": "http://127.0.0.1:19998/healthz"
+    },
+    {
+      "id": "public",
+      "label": "公网隧道",
+      "short": "公网",
+      "priority": 40,
+      "host_patterns": ["\\.example\\.com$"],
+      "probe_url": "/healthz"
+    }
+  ],
   "integrations": {
     "easytier": {
       "cli": "easytier-cli",
@@ -19,6 +37,8 @@
       "name": "NAS (example)",
       "sub": "nas.example.lan · 127.0.0.1",
       "url": "http://127.0.0.1:61208/api/4/all",
+      "timeout": 3,
+      "ttl": 1.5,
       "spark": "cpu.total",
       "metrics": [
         {"label": "CPU", "field": "cpu.total", "suffix": "%"},
@@ -32,6 +52,10 @@
       "name": "Router (example)",
       "sub": "example router · 127.0.0.1",
       "url": "http://127.0.0.1:18080/api/status.json",
+      "endpoints": [
+        {"net": "lan", "label": "内网", "href": "http://192.168.1.1/"},
+        {"net": "public", "label": "公网", "href": "https://router.example.com/"}
+      ],
       "spark": "mem_percent",
       "metrics": [
         {"label": "运行时间", "field": "uptime", "kind": "uptime"},
@@ -42,7 +66,21 @@
     }
   ],
   "services": [
-    {"name": "Example App", "desc": "占位服务", "href": "https://app.example.com/", "check": ["127.0.0.1", 8080]},
-    {"name": "Example Media", "desc": "占位服务", "href": "https://media.example.com/", "check": ["127.0.0.1", 8096]}
+    {
+      "id": "app",
+      "name": "Example App",
+      "desc": "占位服务",
+      "check": ["127.0.0.1", 8080],
+      "endpoints": [
+        {"net": "lan", "label": "内网", "href": "http://192.168.1.10:8080/"},
+        {"net": "public", "label": "公网", "href": "https://app.example.com/"}
+      ]
+    },
+    {
+      "name": "Example Media",
+      "desc": "兼容单 href 格式",
+      "href": "https://media.example.com/",
+      "check": ["127.0.0.1", 8096]
+    }
   ]
 }
