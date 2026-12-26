@@ -28,7 +28,11 @@
     "adguard": {
       "log": "/var/lib/adguardhome/data/querylog.json",
       "yaml": "/var/lib/adguardhome/conf/AdGuardHome.yaml",
-      "container": "adguardhome"
+      "container": "adguardhome",
+      "rdns_server": "192.168.1.1",
+      "client_aliases": {
+        "192.168.1.100": "Living Room TV"
+      }
     }
   },
   "hosts": [

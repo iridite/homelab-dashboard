@@ -190,6 +190,9 @@ body[data-hosts="4"] .hosts { grid-template-columns: repeat(2, minmax(0, 1fr)); 
 .ag-lists li { position: relative; display: flex; justify-content: space-between; gap: 10px; padding: 7px 6px; margin: 0 -6px; border-top: 1px solid var(--border); font-size: 12px; overflow: hidden; border-radius: 4px; }
 .ag-lists .ag-bar { position: absolute; left: 0; top: 3px; bottom: 3px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 8%, transparent); pointer-events: none; z-index: 0; }
 .ag-lists .n { position: relative; z-index: 1; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-lists .n.copyable { cursor: copy; }
+.ag-lists .n.copyable:hover { color: var(--accent); }
+.ag-lists .ip-tail { color: var(--muted); font-size: 11px; margin-left: 5px; font-variant-numeric: tabular-nums; }
 .ag-lists .c { position: relative; z-index: 1; color: var(--muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .toast { position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 8px); background: var(--fg); color: var(--bg); font-size: 12px; padding: 9px 14px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease; z-index: 50; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }

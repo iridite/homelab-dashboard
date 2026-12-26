@@ -485,7 +485,111 @@ def docker_info(container):
     return version or None, uptime
 
 
-def adguard_build(integ, now=None):
+def adguard_ptr_upstream(yaml_path):
+    """Read the first local_ptr_upstreams entry from AdGuardHome.yaml, if present."""
+    if not yaml_path:
+        return None
+    try:
+        in_block = False
+        with open(yaml_path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if re.match(r"\s*local_ptr_upstreams:\s*$", line):
+                    in_block = True
+                    continue
+                if in_block:
+                    m = re.match(r"\s*-\s*([^\s#]+)", line)
+                    if m:
+                        return m.group(1).strip().strip('"').strip("'")
+                    if line.strip() and not line.lstrip().startswith("#"):
+                        break
+    except OSError:
+        pass
+    return None
+
+
+def _clean_hostname(raw):
+    name = str(raw or "").strip().rstrip(".")
+    for suffix in (".local", ".lan"):
+        if name.lower().endswith(suffix):
+            name = name[:-len(suffix)]
+    return name.strip()
+
+
+class ClientNameResolver:
+    """Cached 3-tier LAN IP -> hostname resolver: static alias -> rDNS (PTR) -> mDNS (Avahi)."""
+
+    def __init__(self, ttl=600, rdns_fn=None, mdns_fn=None):
+        self.ttl = ttl
+        self.rdns_fn = rdns_fn or self._default_rdns
+        self.mdns_fn = mdns_fn or self._default_mdns
+        self.lock = threading.Lock()
+        self.cache = {}  # (ip, server, use_mdns) -> (saved_ts, resolved_name_or_None)
+
+    @staticmethod
+    def _default_rdns(ip, server):
+        if server:
+            try:
+                out = subprocess.run(
+                    ["dig", "+short", "+time=1", "+tries=1", "@" + server, "-x", ip],
+                    capture_output=True, text=True, timeout=2.5,
+                )
+                if out.returncode == 0:
+                    first = next((l.strip() for l in out.stdout.splitlines() if l.strip()), "")
+                    cleaned = _clean_hostname(first)
+                    if cleaned and cleaned != ip:
+                        return cleaned
+            except (OSError, subprocess.SubprocessError):
+                pass
+        try:
+            host, _, _ = socket.gethostbyaddr(ip)
+            cleaned = _clean_hostname(host)
+            if cleaned and cleaned != ip:
+                return cleaned
+        except OSError:
+            pass
+        return None
+
+    @staticmethod
+    def _default_mdns(ip):
+        try:
+            out = subprocess.run(
+                ["avahi-resolve", "-a", ip],
+                capture_output=True, text=True, timeout=2.0,
+            )
+            if out.returncode == 0:
+                parts = out.stdout.strip().split()
+                if len(parts) >= 2:
+                    cleaned = _clean_hostname(parts[1])
+                    if cleaned and cleaned != ip:
+                        return cleaned
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return None
+
+    def resolve(self, ip, aliases=None, rdns_server=None, use_mdns=True, now=None):
+        ip = str(ip or "").strip()
+        if not ip or ip == "-":
+            return None
+        if isinstance(aliases, dict) and aliases.get(ip):
+            return str(aliases[ip]).strip()
+        key = (ip, rdns_server or "", bool(use_mdns))
+        now = time.time() if now is None else float(now)
+        with self.lock:
+            hit = self.cache.get(key)
+            if hit and (now - hit[0]) < self.ttl:
+                return hit[1]
+        name = self.rdns_fn(ip, rdns_server)
+        if not name and use_mdns:
+            name = self.mdns_fn(ip)
+        with self.lock:
+            self.cache[key] = (now, name)
+        return name
+
+
+_client_resolver = ClientNameResolver()
+
+
+def adguard_build(integ, now=None, resolver=None):
     log = integ.get("log")
     now = now or datetime.datetime.now(datetime.timezone.utc)
     cutoff = (now - datetime.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M")
@@ -526,19 +630,36 @@ def adguard_build(integ, now=None):
                 if filt:
                     buckets[key][1] += 1
     version, uptime = docker_info(integ.get("container"))
-    return {
+    top_domains = [[d, c] for d, c in domains.most_common(5)]
+    top_clients = [[d, c] for d, c in clients.most_common(5)]
+
+    aliases = integ.get("client_aliases") if isinstance(integ.get("client_aliases"), dict) else {}
+    rdns_server = integ.get("rdns_server") or adguard_ptr_upstream(integ.get("yaml"))
+    should_resolve = bool(integ.get("resolve_clients") or rdns_server or aliases or resolver is not None)
+    use_mdns = integ.get("mdns", True) is not False
+    client_names = {}
+    if should_resolve and top_clients:
+        res = resolver or _client_resolver
+        for ip, _cnt in top_clients:
+            name = res.resolve(ip, aliases=aliases, rdns_server=rdns_server, use_mdns=use_mdns)
+            if name:
+                client_names[ip] = name
+
+    out = {
         "enabled": protection_enabled(integ.get("yaml")),
         "queries": queries,
         "blocked": blocked,
         "rate": round(blocked * 100.0 / queries, 1) if queries else 0,
         "avg_ms": round(elapsed / queries / 1e6, 1) if queries else 0,
         "trend": [{"t": k[11:13] + ":00", "q": buckets[k][0], "b": buckets[k][1]} for k in local_hours],
-        "top_domains": [[d, c] for d, c in domains.most_common(3)],
-        "top_clients": [[d, c] for d, c in clients.most_common(3)],
+        "top_domains": top_domains,
+        "top_clients": top_clients,
+        "client_names": client_names,
         "version": version,
         "uptime": uptime,
         "updated": now_iso(),
     }
+    return out
 
 
 def normalize_endpoints(item):
@@ -855,6 +976,7 @@ def api_adguard():
         "trend": [],
         "top_domains": [],
         "top_clients": [],
+        "client_names": {},
         "version": None,
         "uptime": None,
         "updated": now_iso(),

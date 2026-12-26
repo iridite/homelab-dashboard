@@ -603,14 +603,27 @@
     return monotonePath(pts);
   }
 
-  function listHtml(rows) {
+  function listHtml(rows, nameMap) {
     var list = rows || [];
     var max = 0;
     list.forEach(function (r) { if (r[1] > max) max = r[1]; });
     return list.map(function (r) {
+      var raw = String(r[0] == null ? "" : r[0]);
       var pct = max > 0 ? Math.max(4, Math.round((r[1] / max) * 100)) : 0;
+      if (nameMap) {
+        var resolved = nameMap[raw];
+        var tail = "";
+        if (resolved && /^\d+\.\d+\.\d+\.(\d+)$/.test(raw)) {
+          tail = '<span class="ip-tail">· .' + raw.split(".")[3] + '</span>';
+        }
+        var display = resolved ? (esc(resolved) + tail) : esc(raw);
+        var tip = resolved ? (resolved + " · " + raw + " (点击复制 IP)") : (raw + " (点击复制)");
+        return '<li><span class="ag-bar" style="width:' + pct + '%" aria-hidden="true"></span>' +
+          '<span class="n copyable" data-copy="' + esc(raw) + '" title="' + esc(tip) + '">' + display + '</span>' +
+          '<span class="c">' + fmt(r[1]) + '</span></li>';
+      }
       return '<li><span class="ag-bar" style="width:' + pct + '%" aria-hidden="true"></span>' +
-        '<span class="n" title="' + esc(r[0]) + '">' + esc(r[0]) + '</span>' +
+        '<span class="n" title="' + esc(raw) + '">' + esc(raw) + '</span>' +
         '<span class="c">' + fmt(r[1]) + '</span></li>';
     }).join("");
   }
@@ -725,7 +738,7 @@
       agTrendPts = [];
     }
     document.getElementById("ag-domains").innerHTML = listHtml(d.top_domains);
-    document.getElementById("ag-clients").innerHTML = listHtml(d.top_clients);
+    document.getElementById("ag-clients").innerHTML = listHtml(d.top_clients, d.client_names || {});
     upd.textContent = stamp(d.updated);
     upd.classList.toggle("stale", !!d.stale);
     upd.title = d.stale ? "数据过期 " + (d.age_s || 0) + " 秒" : "";
@@ -1106,6 +1119,10 @@
   document.getElementById("net-peers").addEventListener("click", function (e) {
     var who = e.target.closest(".who.copyable");
     if (who && who.dataset.copy) copyText(who.dataset.copy);
+  });
+  document.getElementById("ag-clients").addEventListener("click", function (e) {
+    var node = e.target.closest(".n.copyable");
+    if (node && node.dataset.copy) copyText(node.dataset.copy);
   });
 
   function pollAllNow() {

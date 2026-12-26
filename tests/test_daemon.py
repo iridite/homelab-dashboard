@@ -413,5 +413,48 @@ class HostDetailsAndWatchdogTest(unittest.TestCase):
         ])
 
 
+class ClientNameResolverTest(unittest.TestCase):
+    def test_three_tier_resolution_and_cache(self):
+        calls = {"rdns": 0, "mdns": 0}
+
+        def fake_rdns(ip, server):
+            calls["rdns"] += 1
+            return "OPPO-Phone" if ip == "192.0.2.42" else None
+
+        def fake_mdns(ip):
+            calls["mdns"] += 1
+            return "LX06" if ip == "192.0.2.153" else None
+
+        res = daemon.ClientNameResolver(ttl=600, rdns_fn=fake_rdns, mdns_fn=fake_mdns)
+        aliases = {"192.0.2.118": "Living Room TV"}
+
+        # Tier 1: static alias wins without touching rDNS/mDNS
+        self.assertEqual(res.resolve("192.0.2.118", aliases=aliases, rdns_server="192.0.2.1", now=1000), "Living Room TV")
+        self.assertEqual(calls, {"rdns": 0, "mdns": 0})
+
+        # Tier 2: rDNS hit skips mDNS
+        self.assertEqual(res.resolve("192.0.2.42", aliases=aliases, rdns_server="192.0.2.1", now=1000), "OPPO-Phone")
+        self.assertEqual(calls, {"rdns": 1, "mdns": 0})
+
+        # Tier 3: rDNS miss falls back to mDNS
+        self.assertEqual(res.resolve("192.0.2.153", aliases=aliases, rdns_server="192.0.2.1", now=1000), "LX06")
+        self.assertEqual(calls, {"rdns": 2, "mdns": 1})
+
+        # Cached hit within TTL makes no extra calls
+        self.assertEqual(res.resolve("192.0.2.153", aliases=aliases, rdns_server="192.0.2.1", now=1100), "LX06")
+        self.assertEqual(calls, {"rdns": 2, "mdns": 1})
+
+    def test_adguard_build_populates_client_names(self):
+        now = datetime.datetime(2026, 12, 1, 9, 0, 0, tzinfo=datetime.timezone.utc)
+        res = daemon.ClientNameResolver(
+            ttl=600,
+            rdns_fn=lambda ip, srv: "MacBook" if ip == "192.0.2.21" else None,
+            mdns_fn=lambda ip: None,
+        )
+        out = daemon.adguard_build({"log": os.path.join(FIXTURES, "querylog.json")}, now=now, resolver=res)
+        self.assertEqual(out["top_clients"], [["192.0.2.21", 3]])
+        self.assertEqual(out["client_names"], {"192.0.2.21": "MacBook"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -28,10 +28,10 @@
 
 | 一块 | 看到什么 | 数据来源 |
 | --- | --- | --- |
-| **主机** | CPU / 内存 / 磁盘 / 运行时间，配 60 点平滑曲线 | Glances `/api/4/all` |
-| **组网** | 在线节点、最佳中继、每个 peer 的延迟与 p2p / relay 路径 | `easytier-cli -o json` |
-| **DNS** | 24 小时查询趋势、拦截率、Top 拦截域名与 Top 客户端 | AdGuard `querylog.json` + `AdGuardHome.yaml` |
-| **服务** | 每个入口的 TCP 连通性与毫秒耗时 | 直接探测 `[host, port]` |
+| **主机** | CPU / 内存 / 磁盘 / 运行时间，配实时 / 1H / 24H 单调历史曲线与悬停读数；点击展开看温度、分卷、实时网速与守护进程状态 | Glances `/api/4/all` + 1 分钟环形历史 |
+| **组网** | 在线节点、最佳中继、延迟分级着色、p2p / relay 路径与一键复制 IP | `easytier-cli -o json` |
+| **DNS** | 24 小时查询/拦截趋势（悬停读数）、拦截率、Top 5 拦截域名与 Top 5 客户端（自动 `alias → rDNS → mDNS` 反查设备名 + 占比条） | AdGuard `querylog.json` + `AdGuardHome.yaml` + PTR/Avahi |
+| **服务** | 每个入口的在线状态点、TCP 连通耗时与多网络自动测速分流（直连 / 隧道） | 直接探测 `[host, port]` |
 
 **AIO 指入口合一，不是权限合一**：面板只读，不提供任何写接口，也不下发凭据。它把分散的状态收拢到一处看，改配置仍然去各自的系统里改。
 
@@ -40,10 +40,23 @@
 ## 特性
 
 - **上游挂了不白屏**：last-good 落盘，重启后首次请求就有数据，过期会明确标出来而不是假装新鲜
-- **一个文件，零依赖**：只用 Python 3.9+ 标准库，没有 npm、没有构建、没有容器
-- **明暗自适应**：跟随系统，也可手动切换，首屏不闪
-- **配置即页面**：主机、指标字段、服务探测全部由 `config.json` 描述
-- **默认安全姿态**：只读、无鉴权，请绑内网或只走隧道 + Access
+- **轻量 24H 主机历史曲线**：后台每分钟采样落盘（24 小时环形缓冲仅数十 KB），支持 `实时 / 1H / 24H` 切换、单调三次插值（零过冲）、真实时间戳多卡对齐与悬停读数
+- **主机只读抽屉与守护进程静默监控**：直接复用 Glances 已有字段，点击卡片展开看温度、分卷磁盘、物理网卡实时网速及白名单进程；守护进程全正常时隐身，离线时亮琥珀角标
+- **三级局域网客户端名称反查（`alias → rDNS → mDNS`）**：AdGuard Top 客户端自动把内网 IP 解析为设备名（先查配置别名，再向路由器查 PTR rDNS，最后用 Avahi mDNS 兜底补齐不报 DHCP 主机名的 IoT 设备），10 分钟内存缓存、零额外依赖
+- **多网络自适应入口与后台省电**：自动探测直连/隧道线路；页面切到后台标签页时自动暂停轮询，切回前台瞬间补拉
+- **一个文件，零依赖**：只用 Python 3.9+ 标准库，没有 npm、没有构建、没有容器；自带明暗自适应 SVG Favicon
+- **默认安全姿态**：纯只读、无鉴权，请绑内网或只走隧道 + Access
+
+### 局域网客户端名称解析对比
+
+局域网里不同设备暴露名字的方式不一致，单一反查手段总会漏掉一部分设备：
+
+| 解析方式 | 能识别的设备 | 盲区 |
+| --- | --- | --- |
+| 仅显示原始 IP | 全部（但不可读） | 需要靠记忆对应每台终端 |
+| 仅路由器 rDNS（PTR） | 报了 DHCP 主机名的电脑/手机（如 `OPPO-Reno12-Pro`） | 不报 DHCP 主机名的智能音箱/IoT 设备 |
+| 仅 mDNS（Avahi `.local`） | 广播 Bonjour/mDNS 的苹果与部分 IoT 设备（如 `LX06`） | 安卓手机、普通 Linux/Windows 终端 |
+| **本项目三级反查** | **`client_aliases` → 路由器 rDNS → Avahi mDNS** | 互补覆盖，未命中则优雅退回原 IP，点击可直接复制 |
 
 ## 和其他面板比
 
@@ -51,11 +64,12 @@
 
 | 项目 | 形态 | 与本项目的差别 |
 | --- | --- | --- |
+| [Cockpit](https://cockpit-project.org/) | 系统级 Web 管理台 | 可读写（启停服务/存储/终端），偏单机深度运维；本项目纯只读、同屏多机+组网+DNS 聚合 |
 | [Homepage](https://github.com/gethomepage/homepage) | Next.js 面板 | 书签与服务 widget 为主，指标聚合要按 widget 逐个配 |
 | [Dashy](https://github.com/Lissy93/dashy) | Vue 面板 | 强在书签组织与主题，取数走服务端代理 |
 | [Glance](https://github.com/glanceapp/glance) | Go 面板 | 轻量、widget 生态丰富，配置按 widget 写 |
 | [Gatus](https://github.com/TwiN/gatus) | Go 健康检查 | 专注可用性告警与历史曲线，不做主机指标与 DNS 统计 |
-| **本项目** | 单文件 Python | 只做四件事：主机指标、组网拓扑、DNS 统计、端口探测；加一块内容就是加一行配置 |
+| **本项目** | 单文件 Python | 只做四件事：主机指标与 24H 历史、组网拓扑、DNS 统计与反查、多网络端口探测；加一块内容就是加一行配置 |
 
 如果你要的是「一张纸看全家」，选这个；如果你要书签墙、告警规则或插件市场，上面几个更合适。
 
@@ -92,12 +106,13 @@ flowchart LR
 | 字段 | 说明 |
 | --- | --- |
 | `bind` / `port` | 监听地址与端口，可被 `HOMELAB_BIND` / `HOMELAB_PORT` 覆盖 |
-| `hosts[]` | 每个主机一张卡：`id`、`name`、`sub`、`url`（JSON 接口）、`spark`（曲线取值的字段路径）、`metrics[]` |
+| `hosts[]` | 每个主机一张卡：`id`、`name`、`sub`、`url`（JSON 接口）、`spark`（曲线取值的字段路径）、`metrics[]`、可选 `watch_procs[]`（核心守护进程白名单）与 `endpoints[]` |
 | `metrics[].field` | 点号路径，支持列表下标，如 `fs.0.percent` |
 | `metrics[].kind` | `number`（默认，取整后拼 `suffix`）、`uptime`（秒或 `"3 days, 3:23:52"` / `"226天"` / `"5:00"` 转 `3d` / `5h`）、`text`、`status`（`Online` → `在线`，其余 `离线`） |
-| `services[]` | `name`、`desc`、`href`、`check: [host, port]`，TCP 连通即 `up` |
+| `network_profiles[]` | 可选，多网络测速分流配置（`id`、`label`、`short`、`priority`、`host_patterns`、`probe_url`） |
+| `services[]` | `name`、`desc`、`href`（或 `endpoints[]`）、`check: [host, port]`，TCP 连通即 `up` |
 | `integrations.easytier` | `cli`（easytier-cli 路径）、`rpc`、`network` |
-| `integrations.adguard` | `log`（querylog.json）、`yaml`（AdGuardHome.yaml，读 `protection_enabled`）、`container`（docker 名，读版本与启动时间，可留空） |
+| `integrations.adguard` | `log`（querylog.json）、`yaml`（AdGuardHome.yaml，读 `protection_enabled` 与 `local_ptr_upstreams`）、`container`（docker 名，可留空）、可选 `rdns_server`、`mdns`（默认开启）、`client_aliases`（IP→别名映射） |
 
 环境变量：`HOMELAB_CONFIG`（默认 `/opt/homelab-dashboard/config.json`）、`HOMELAB_STATE`（默认 `/var/lib/homelab-dashboard`）、`HOMELAB_BIND`、`HOMELAB_PORT`。
 
@@ -114,9 +129,11 @@ flowchart LR
    "spark": 8.2, "stale": false, "age_s": 0}]}
 ```
 
-`GET /api/easytier` → `ready`、`network`、`ipv4`、`peers_online`、`peers_total`、`best_public_ms`、`peers[]`（`name` / `label` / `relay`）、`updated`、`stale`、`age_s`
+`GET /api/hosts/history?range=1h|24h` → `updated`、`range`、`hosts`（每台主机的 `[epoch_sec, value]` 序列；`1h` 为 1 分钟粒度，`24h` 为 15 分钟均值聚合）
 
-`GET /api/adguard` → `ready`、`enabled`、`queries`、`blocked`、`rate`、`avg_ms`、`trend[]`（24 个小时桶，`t` / `q` / `b`）、`top_domains[]`、`top_clients[]`、`version`、`uptime`、`updated`、`stale`、`age_s`
+`GET /api/easytier` → `ready`、`network`、`ipv4`、`peers_online`、`peers_total`、`best_public_ms`、`peers[]`（`name` / `label` / `relay` / `lat_ms` / `cost` / `ipv4` / `online`）、`updated`、`stale`、`age_s`
+
+`GET /api/adguard` → `ready`、`enabled`、`queries`、`blocked`、`rate`、`avg_ms`、`trend[]`（24 个小时桶，`t` / `q` / `b`）、`top_domains[]`、`top_clients[]`、`client_names`（IP→可读设备名映射）、`version`、`uptime`、`updated`、`stale`、`age_s`
 
 `ready` 为 `false` 表示这一类数据还没成功取到过，此时其余字段是占位默认值，页面显示破折号而不是 0。
 
