@@ -581,10 +581,13 @@
       updateHostGo(card, h);
       renderMetrics(card, h.metrics || []);
       if (renderDrawer(card, h.details || null)) anyAlert = true;
-      if (typeof h.spark === "number") {
+      if (Array.isArray(h.live_series) && h.live_series.length) {
+        card.live = h.live_series.slice(-N);
+        draw(card);
+      } else if (typeof h.spark === "number") {
         var nowSec = Math.floor(Date.now() / 1000);
         if (!card.live.length) {
-          for (var k = N - 1; k >= 0; k--) card.live.push([nowSec - k * 2, h.spark]);
+          card.live.push([nowSec, h.spark]);
         } else {
           card.live.push([nowSec, h.spark]);
           if (card.live.length > N) card.live.shift();

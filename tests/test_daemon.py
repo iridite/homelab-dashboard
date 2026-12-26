@@ -354,6 +354,18 @@ class HostHistoryTest(unittest.TestCase):
                 [base - 900, 25.0],
             ])
 
+            # Cold-start live_points seeds from disk history so fresh page loads never start flat
+            self.assertEqual(h2.live_points("nas"), [
+                [base - 1800, 14.0],
+                [base - 900, 20.0],
+                [base - 840, 30.0],
+            ])
+            # record_live tracks 2s-deduped in-memory live series + persists 1m bucket
+            h2.record_live("nas", 35.0, now=base)
+            h2.record_live("nas", 36.0, now=base + 1)  # within 2s -> overwrites last live point
+            h2.record_live("nas", 42.0, now=base + 3)
+            self.assertEqual(h2.live_points("nas"), [[base, 36.0], [base + 3, 42.0]])
+
     def test_norm_host_spark_metadata(self):
         out = daemon.norm_host(HOST_CFG, load("glances.json"))
         self.assertEqual(out["spark_label"], "CPU")

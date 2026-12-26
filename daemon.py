@@ -186,6 +186,14 @@ class Source:
         # Cleared last so a test (or a shutdown) can tell when the write is done.
         self._refreshing = False
 
+    def refresh_now(self):
+        """Synchronous refresh used by background keep-fresh daemon threads."""
+        with self.lock:
+            if self._refreshing:
+                return
+            self._refreshing = True
+        self._refresh()
+
 
 def fmt_bytes(n):
     try:
@@ -774,15 +782,18 @@ def sources():
 
 
 class HostHistory:
-    """Lightweight 1-minute ring buffer for 24h host sparkline history."""
+    """Lightweight 1-minute 24h disk ring buffer + in-memory live ring buffer."""
 
     WINDOW_S = 86400
     STEP_S = 60
+    LIVE_MAX = 60
+    LIVE_MIN_GAP_S = 2
 
     def __init__(self, state_dir=None):
         self.state_dir = state_dir if state_dir is not None else STATE_DIR
         self.lock = threading.Lock()
         self.series = {}  # host_id -> list of [ts_minute, value]
+        self.live = {}    # host_id -> list of [ts_sec, value] (recent 60 samples)
         self._last_save = 0.0
         self._dirty = False
         self._load()
@@ -851,6 +862,36 @@ class HostHistory:
             if new_bucket or (now - self._last_save >= self.STEP_S):
                 self._save_locked(now)
 
+    def record_live(self, host_id, value, now=None):
+        if value is None:
+            return
+        try:
+            val = round(float(value), 2)
+        except (TypeError, ValueError):
+            return
+        now = time.time() if now is None else float(now)
+        ts = int(now)
+        with self.lock:
+            pts = self.live.setdefault(str(host_id), [])
+            if pts and (ts - pts[-1][0]) < self.LIVE_MIN_GAP_S:
+                pts[-1][1] = val
+            else:
+                pts.append([ts, val])
+                if len(pts) > self.LIVE_MAX:
+                    del pts[:-self.LIVE_MAX]
+        self.record(host_id, val, now=now)
+
+    def live_points(self, host_id):
+        with self.lock:
+            pts = self.live.get(str(host_id))
+            if pts:
+                return [[p[0], round(p[1], 1)] for p in pts]
+            # Cold start fallback: seed from recent 1-minute history so page never opens flat
+            hist_pts = self.series.get(str(host_id)) or []
+            if hist_pts:
+                return [[p[0], round(p[1], 1)] for p in hist_pts[-self.LIVE_MAX:]]
+            return []
+
     def query(self, range_name="1h", host_ids=None, now=None):
         now = time.time() if now is None else float(now)
         if range_name == "24h":
@@ -918,7 +959,8 @@ def api_hosts():
         entry["stale"] = stale
         entry["age_s"] = age
         if not stale and entry["spark"] is not None:
-            hist.record(h["id"], entry["spark"])
+            hist.record_live(h["id"], entry["spark"])
+        entry["live_series"] = hist.live_points(h["id"])
         hosts.append(entry)
     return {"updated": now_iso(), "hosts": hosts}
 
@@ -929,18 +971,54 @@ def api_hosts_history(range_name="1h"):
     return history().query(range_name=range_name, host_ids=ids)
 
 
-def start_history_sampler(interval_s=60):
-    def _loop():
+def start_background_refresh(host_interval_s=3, slow_interval_s=60):
+    """Keep host live/24h history and slow integrations (AdGuard/EasyTier/Services)
+    continuously fresh in the background even when no browser tab is open.
+    """
+    def _hosts_loop():
         while True:
             try:
-                api_hosts()
-            except Exception as exc:
-                sys.stderr.write("history sampler error: %r\n" % (exc,))
-            time.sleep(interval_s)
+                cfg = config()
+                srcs = sources()
+                hist = history()
 
-    t = threading.Thread(target=_loop, name="host-history-sampler", daemon=True)
-    t.start()
-    return t
+                def _one(h):
+                    src = srcs.get("host:" + h["id"])
+                    if src is None:
+                        return
+                    src.refresh_now()
+                    data, stale, _age = src.get()
+                    if not stale and data is not None:
+                        norm = norm_host(h, data)
+                        if norm["spark"] is not None:
+                            hist.record_live(h["id"], norm["spark"])
+
+                workers = [threading.Thread(target=_one, args=(h,), daemon=True) for h in cfg.get("hosts", [])]
+                for w in workers:
+                    w.start()
+                for w in workers:
+                    w.join(timeout=10)
+            except Exception as exc:
+                sys.stderr.write("host sampler error: %r\n" % (exc,))
+            time.sleep(host_interval_s)
+
+    def _slow_loop():
+        while True:
+            try:
+                srcs = sources()
+                for key in ("adguard", "easytier", "services"):
+                    src = srcs.get(key)
+                    if src is not None:
+                        src.refresh_now()
+            except Exception as exc:
+                sys.stderr.write("slow sampler error: %r\n" % (exc,))
+            time.sleep(slow_interval_s)
+
+    t1 = threading.Thread(target=_hosts_loop, name="host-live-sampler", daemon=True)
+    t2 = threading.Thread(target=_slow_loop, name="slow-source-sampler", daemon=True)
+    t1.start()
+    t2.start()
+    return t1, t2
 
 
 def _merge(name, defaults):
@@ -1084,7 +1162,7 @@ def main():
     cfg = config()
     bind = os.environ.get("HOMELAB_BIND") or cfg.get("bind") or "127.0.0.1"
     port = int(os.environ.get("HOMELAB_PORT") or cfg.get("port") or 19998)
-    start_history_sampler(60)
+    start_background_refresh(host_interval_s=3, slow_interval_s=60)
     server = ThreadingHTTPServer((bind, port), Handler)
     print("homelab-dashboard on http://%s:%d" % (bind, port), flush=True)
     try:
