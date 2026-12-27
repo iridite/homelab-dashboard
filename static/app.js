@@ -17,6 +17,8 @@
   var lastServicesData = null;
   var agTrendPts = [];
   var pollTimers = [];
+  var inFlight = {};
+  var htmlCache = {};
   var state = { ready: false, hostsStale: false, hostsAlert: false, netStale: false, agStale: false, serviceDown: false };
   var netState = {
     profiles: [],
@@ -188,21 +190,48 @@
     return m ? m[0] : (text || "").trim();
   }
 
+  function setHtmlIfChanged(el, key, html) {
+    if (!el || htmlCache[key] === html) return;
+    htmlCache[key] = html;
+    el.innerHTML = html;
+  }
+
   function placeLiveDot(card) {
     var liveDot = card.el.querySelector(".spark-live-dot");
-    var main = card.el.querySelector(".card-main") || card.el;
     if (!liveDot) return;
     if (!card.drawn || !card.drawn.length) {
       liveDot.classList.remove("visible");
       return;
     }
+    var lastPt = card.drawn[card.drawn.length - 1];
+    liveDot.style.left = lastPt.x.toFixed(2) + "%";
+    liveDot.style.top = (54 + (lastPt.y / 40) * 46).toFixed(2) + "%";
+    liveDot.classList.add("visible");
+  }
+
+  function updateCardHover(card) {
+    if (card.hoverTargetX == null || !card.drawn || !card.drawn.length) return;
+    var el = card.el;
+    var main = el.querySelector(".card-main") || el;
+    var cursor = main.querySelector(".spark-cursor");
+    var dot = main.querySelector(".spark-dot");
+    var tip = main.querySelector(".spark-tip");
     var rect = main.getBoundingClientRect();
     if (!rect.width) return;
-    var lastPt = card.drawn[card.drawn.length - 1];
-    var sparkH = rect.height * 0.46;
-    liveDot.style.left = ((lastPt.x / 100) * rect.width) + "px";
-    liveDot.style.top = (rect.height - sparkH + (lastPt.y / 40) * sparkH) + "px";
-    liveDot.classList.add("visible");
+    var bestIdx = 0, bestDist = Infinity;
+    for (var i = 0; i < card.drawn.length; i++) {
+      var dist = Math.abs(card.drawn[i].x - card.hoverTargetX);
+      if (dist < bestDist) { bestDist = dist; bestIdx = i; }
+    }
+    var pt = card.drawn[bestIdx];
+    var pxX = (pt.x / 100) * rect.width;
+    cursor.style.left = pt.x.toFixed(2) + "%";
+    dot.style.left = pt.x.toFixed(2) + "%";
+    dot.style.top = (54 + (pt.y / 40) * 46).toFixed(2) + "%";
+    tip.textContent = fmtTime(pt.ts, hostRange === "live") + " · " + (card.sparkLabel || "负载") + " " + fmtVal(pt.val, card.sparkSuffix);
+    var tipW = tip.offsetWidth || 110;
+    var left = Math.max(10, Math.min(rect.width - tipW - 10, pxX - tipW / 2));
+    tip.style.left = left + "px";
   }
 
   function fmtTime(tsSec, withSec) {
@@ -277,7 +306,7 @@
       });
     }
 
-    var strokeColor = sparkStrokeColor(lastVal, card.sparkSuffix);
+    var strokeColor = card.stale ? "var(--warn)" : sparkStrokeColor(lastVal, card.sparkSuffix);
     var stops = svg.querySelectorAll("stop");
     if (stops.length >= 2) {
       stops[0].setAttribute("stop-color", strokeColor);
@@ -308,38 +337,21 @@
       }
     }
     placeLiveDot(card);
+    if (card.el.classList.contains("hovering")) updateCardHover(card);
   }
 
   function bindCardHover(card) {
     var el = card.el;
     var main = el.querySelector(".card-main") || el;
-    var cursor = main.querySelector(".spark-cursor");
-    var dot = main.querySelector(".spark-dot");
-    var tip = main.querySelector(".spark-tip");
     main.addEventListener("mousemove", function (e) {
       if (!card.drawn || !card.drawn.length) return;
       var rect = main.getBoundingClientRect();
-      var targetX = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100;
-      var bestIdx = 0, bestDist = Infinity;
-      for (var i = 0; i < card.drawn.length; i++) {
-        var dist = Math.abs(card.drawn[i].x - targetX);
-        if (dist < bestDist) { bestDist = dist; bestIdx = i; }
-      }
-      var pt = card.drawn[bestIdx];
-      var pxX = (pt.x / 100) * rect.width;
-      var sparkH = rect.height * 0.46;
-      var pxY = rect.height - sparkH + (pt.y / 40) * sparkH;
-      cursor.style.left = pxX + "px";
-      dot.style.left = pxX + "px";
-      dot.style.top = pxY + "px";
-      tip.textContent = fmtTime(pt.ts, hostRange === "live") + " · " + (card.sparkLabel || "负载") + " " + fmtVal(pt.val, card.sparkSuffix);
-      var tipW = tip.offsetWidth || 110;
-      var left = pxX - tipW / 2;
-      left = Math.max(10, Math.min(rect.width - tipW - 10, left));
-      tip.style.left = left + "px";
+      card.hoverTargetX = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100;
       el.classList.add("hovering");
+      updateCardHover(card);
     });
     main.addEventListener("mouseleave", function () {
+      card.hoverTargetX = null;
       el.classList.remove("hovering");
     });
     main.addEventListener("click", function (e) {
@@ -605,6 +617,7 @@
       var card = cards[i];
       card.el.querySelector(".sub-text").textContent = h.sub || "";
       card.el.querySelector(".stale").hidden = !h.stale;
+      card.stale = !!h.stale;
       if (h.stale) anyStale = true;
       card.id = h.id || card.id;
       if (h.spark_label) card.sparkLabel = h.spark_label;
@@ -707,7 +720,7 @@
       return la - lb;
     });
 
-    document.getElementById("net-peers").innerHTML = peers.map(function (p) {
+    var peersHtml = peers.map(function (p) {
       var copyVal = p.ipv4 || p.name;
       var who = '<span class="who copyable" data-copy="' + esc(copyVal) + '" title="点击复制 ' + esc(copyVal) + '">' +
         '<span class="name">' + esc(p.name) + '</span>' +
@@ -720,6 +733,7 @@
         : '<span class="meta">' + esc(p.label) + '</span>';
       return '<li' + (p.relay ? ' class="relay"' : '') + '>' + who + meta + '</li>';
     }).join("");
+    setHtmlIfChanged(document.getElementById("net-peers"), "net-peers", peersHtml);
     updateStatus();
   }
 
@@ -771,8 +785,8 @@
     } else {
       agTrendPts = [];
     }
-    document.getElementById("ag-domains").innerHTML = listHtml(d.top_domains);
-    document.getElementById("ag-clients").innerHTML = listHtml(d.top_clients, d.client_names || {});
+    setHtmlIfChanged(document.getElementById("ag-domains"), "ag-domains", listHtml(d.top_domains));
+    setHtmlIfChanged(document.getElementById("ag-clients"), "ag-clients", listHtml(d.top_clients, d.client_names || {}));
     upd.textContent = stamp(d.updated);
     upd.classList.toggle("stale", !!d.stale);
     upd.title = d.stale ? "数据过期 " + (d.age_s || 0) + " 秒" : "";
@@ -1067,7 +1081,7 @@
     syncProfiles(d.profiles || []);
     var list = d.services || [];
     if (!list.length) return;  // nothing sampled yet: leave the skeletons in place
-    document.getElementById("services").innerHTML = list.map(function (s) {
+    var svcHtml = list.map(function (s) {
       var eps = (s.endpoints && s.endpoints.length)
         ? s.endpoints
         : (s.href ? [{ net: "default", label: "直达", href: s.href }] : []);
@@ -1091,16 +1105,23 @@
       var metaHtml = '<span class="meta' + (s.up ? '' : ' stale') + '">' + esc(s.meta) + '</span>';
       return '<div class="service">' + inner + '<div class="svc-right">' + pillsHtml + routeHtml + metaHtml + '</div></div>';
     }).join("");
+    setHtmlIfChanged(document.getElementById("services"), "services", svcHtml);
     state.serviceDown = list.some(function (s) { return !s.up; });
     updateStatus();
   }
 
-  // A failed fetch keeps the last render on screen; the next success recovers.
-  function poll(url, render) {
-    return fetch(url, { cache: "no-store" }).then(function (r) {
+  // A failed fetch keeps the last render on screen; deduplicate in-flight polls so slow
+  // tunnel responses never stack or overwrite newer data out of order.
+  function poll(url, render, force) {
+    if (!force && inFlight[url]) return inFlight[url];
+    var p = fetch(url, { cache: "no-store" }).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
-    }).then(render).catch(function () {});
+    }).then(render).catch(function () {}).then(function () {
+      if (inFlight[url] === p) delete inFlight[url];
+    });
+    inFlight[url] = p;
+    return p;
   }
 
   var toastTimer = null;
@@ -1114,7 +1135,7 @@
 
   function spin(btn, url, render) {
     btn.classList.add("spinning");
-    poll(url, render).then(function () { btn.classList.remove("spinning"); });
+    poll(url, render, true).then(function () { btn.classList.remove("spinning"); });
   }
 
   function bindAgHover() {
@@ -1177,7 +1198,7 @@
     stopPolling();
     pollTimers.push(setInterval(function () { poll("/api/hosts", renderHosts); }, 2000));
     pollTimers.push(setInterval(function () { if (hostRange !== "live") fetchHostHistory(); }, 30000));
-    pollTimers.push(setInterval(function () { document.getElementById("clock").textContent = clockText(); }, 2000));
+    pollTimers.push(setInterval(function () { document.getElementById("clock").textContent = clockText(); }, 1000));
     pollTimers.push(setInterval(function () { poll("/api/easytier", renderNet); }, 10000));
     pollTimers.push(setInterval(function () { poll("/api/adguard", renderAg); }, 10000));
     pollTimers.push(setInterval(function () { poll("/api/services", renderServices); }, 10000));
@@ -1191,9 +1212,6 @@
   });
   document.getElementById("net-probe-btn").addEventListener("click", function () {
     runNetProbe(true);
-  });
-  window.addEventListener("resize", function () {
-    cards.forEach(placeLiveDot);
   });
   window.addEventListener("online", function () {
     if (netState.mode === "auto") runNetProbe(true);
