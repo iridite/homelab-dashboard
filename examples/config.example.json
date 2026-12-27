@@ -88,7 +88,8 @@
       "name": "Example Media",
       "desc": "兼容单 href 格式",
       "href": "https://media.example.com/",
-      "check": ["127.0.0.1", 8096]
+      "check": ["127.0.0.1", 8096],
+      "optional": true
     }
   ]
 }

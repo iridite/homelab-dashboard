@@ -731,6 +731,7 @@ def services_build(services):
             "endpoints": endpoints,
             "meta": meta,
             "up": up,
+            "optional": bool(s.get("optional")),
         })
     return out
 

@@ -1087,7 +1087,9 @@
         : (s.href ? [{ net: "default", label: "直达", href: s.href }] : []);
       var res = resolveEndpoint(eps);
       var mainHref = res ? res.ep.href : (s.href || "");
-      var dotHtml = '<span class="svc-dot' + (s.up ? '' : ' down') + '" aria-hidden="true"></span>';
+      var isPaused = !s.up && !!s.optional;
+      var dotCls = s.up ? "" : (isPaused ? " paused" : " down");
+      var dotHtml = '<span class="svc-dot' + dotCls + '" aria-hidden="true"></span>';
       var label = dotHtml + '<span class="name">' + esc(s.name) + '</span><span class="desc">' + esc(s.desc) + '</span>';
       var inner = mainHref
         ? '<a class="svc-main" href="' + esc(mainHref) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>'
@@ -1102,11 +1104,12 @@
       var routeHtml = (res && res.showRoute && res.badge)
         ? '<span class="svc-route' + (res.fallback ? ' fallback' : '') + '">' + esc(res.badge) + '</span>'
         : "";
-      var metaHtml = '<span class="meta' + (s.up ? '' : ' stale') + '">' + esc(s.meta) + '</span>';
+      var metaText = isPaused ? "已停用" : s.meta;
+      var metaHtml = '<span class="meta' + (s.up || isPaused ? '' : ' stale') + '">' + esc(metaText) + '</span>';
       return '<div class="service">' + inner + '<div class="svc-right">' + pillsHtml + routeHtml + metaHtml + '</div></div>';
     }).join("");
     setHtmlIfChanged(document.getElementById("services"), "services", svcHtml);
-    state.serviceDown = list.some(function (s) { return !s.up; });
+    state.serviceDown = list.some(function (s) { return !s.up && !s.optional; });
     updateStatus();
   }
 

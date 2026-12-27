@@ -232,8 +232,20 @@ class ServicesTest(unittest.TestCase):
             self.assertEqual(out["href"], "http://192.0.2.20:47330/")
             self.assertEqual(len(out["endpoints"]), 2)
             self.assertTrue(out["up"])
+            self.assertFalse(out["optional"])
         finally:
             srv.close()
+
+    def test_optional_service_flag(self):
+        out = daemon.services_build([{
+            "id": "sync",
+            "name": "Syncthing",
+            "href": "https://sync.example.com/",
+            "check": ["127.0.0.1", 1],
+            "optional": True,
+        }])[0]
+        self.assertFalse(out["up"])
+        self.assertTrue(out["optional"])
 
     def test_api_profiles_and_host_endpoints(self):
         cfg_data = {
