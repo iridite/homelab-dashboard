@@ -1071,6 +1071,43 @@ def api_services():
     }
 
 
+def render_skeleton_html(host_count, svc_count):
+    """Pre-render exact-geometry skeletons into the initial HTML so first paint has zero shift."""
+    metric_cell = (
+        '<div class="metric">'
+        '<div class="v"><span class="skel skel-v"></span></div>'
+        '<div class="l"><span class="skel skel-l"></span></div>'
+        '</div>'
+    )
+    host_card = (
+        '<div class="card is-skeleton" aria-hidden="true">'
+        '<div class="card-main"><div class="content">'
+        '<div class="card-head"><h3><span class="skel skel-title"></span></h3></div>'
+        '<div class="sub-row"><div class="sub"><span class="skel skel-sub"></span></div></div>'
+        '<div class="metrics">' + (metric_cell * 4) + '</div>'
+        '</div></div></div>'
+    )
+    peer_row = (
+        '<li aria-hidden="true"><span class="who"><span class="skel skel-name"></span></span>'
+        '<span class="meta"><span class="skel skel-meta"></span></span></li>'
+    )
+    ag_row = (
+        '<li aria-hidden="true"><span class="skel skel-ag-name"></span>'
+        '<span class="skel skel-ag-val"></span></li>'
+    )
+    svc_row = (
+        '<div class="service" aria-hidden="true"><span class="svc-main">'
+        '<span class="skel skel-dot"></span><span class="skel skel-name"></span></span>'
+        '<div class="svc-right"><span class="skel skel-meta"></span></div></div>'
+    )
+    return {
+        "hosts": host_card * max(int(host_count or 3), 1),
+        "peers": peer_row * 4,
+        "ag": ag_row * 5,
+        "services": svc_row * max(int(svc_count or 4), 1),
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "homelab-dashboard"
 
@@ -1153,7 +1190,18 @@ class Handler(BaseHTTPRequestHandler):
             svc_count = len(cfg.get("services", []))
         except Exception:
             host_count, svc_count = 3, 4
+        skel = render_skeleton_html(host_count, svc_count)
         html = html.replace("<body>", '<body data-hosts="%d" data-services="%d">' % (host_count, svc_count))
+        html = html.replace('<div class="hosts" id="hosts"></div>',
+                            '<div class="hosts" id="hosts">' + skel["hosts"] + '</div>')
+        html = html.replace('<ul class="peers" id="net-peers"></ul>',
+                            '<ul class="peers" id="net-peers">' + skel["peers"] + '</ul>')
+        html = html.replace('<ul id="ag-domains"></ul>',
+                            '<ul id="ag-domains">' + skel["ag"] + '</ul>')
+        html = html.replace('<ul id="ag-clients"></ul>',
+                            '<ul id="ag-clients">' + skel["ag"] + '</ul>')
+        html = html.replace('<div class="service-row" id="services"></div>',
+                            '<div class="service-row" id="services">' + skel["services"] + '</div>')
         return self._send(200, html.encode("utf-8"), CONTENT_TYPES["index.html"])
 
     def log_message(self, fmt, *args):

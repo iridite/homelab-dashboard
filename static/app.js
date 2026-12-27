@@ -523,9 +523,17 @@
   }
 
   function showSkeletons() {
+    var box = document.getElementById("hosts");
+    var existing = box.querySelectorAll(".card.is-skeleton");
+    if (existing.length) {
+      cards = [].map.call(existing, function (el) {
+        return { el: el, live: [], drawn: [], sig: "skel" };
+      });
+      updateStatus();
+      return;
+    }
     var count = parseInt(document.body.getAttribute("data-hosts"), 10) || 3;
     var svcCount = parseInt(document.body.getAttribute("data-services"), 10) || 4;
-    var box = document.getElementById("hosts");
     box.innerHTML = "";
     cards = [];
     for (var i = 0; i < count; i++) {

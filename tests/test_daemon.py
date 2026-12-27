@@ -320,6 +320,13 @@ class FaviconStaticTest(unittest.TestCase):
         self.assertIn('href="/favicon.ico"', html)
         self.assertIn('href="/apple-touch-icon.png"', html)
 
+    def test_ssr_skeleton_html_counts(self):
+        skel = daemon.render_skeleton_html(4, 8)
+        self.assertEqual(skel["hosts"].count("card is-skeleton"), 4)
+        self.assertEqual(skel["services"].count('class="service"'), 8)
+        self.assertEqual(skel["peers"].count("<li "), 4)
+        self.assertEqual(skel["ag"].count("<li "), 5)
+
 
 class HostHistoryTest(unittest.TestCase):
     def test_record_persist_prune_and_query(self):
