@@ -1148,10 +1148,12 @@ class Handler(BaseHTTPRequestHandler):
         html = html.replace('<script src="/app.js"></script>',
                             "<script>\n%s\n</script>" % js)
         try:
-            count = len(config().get("hosts", []))
+            cfg = config()
+            host_count = len(cfg.get("hosts", []))
+            svc_count = len(cfg.get("services", []))
         except Exception:
-            count = 3
-        html = html.replace("<body>", '<body data-hosts="%d">' % count)
+            host_count, svc_count = 3, 4
+        html = html.replace("<body>", '<body data-hosts="%d" data-services="%d">' % (host_count, svc_count))
         return self._send(200, html.encode("utf-8"), CONTENT_TYPES["index.html"])
 
     def log_message(self, fmt, *args):

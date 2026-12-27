@@ -508,15 +508,23 @@
     el.setAttribute("aria-hidden", "true");
     var cells = "";
     for (var i = 0; i < 4; i++) {
-      cells += '<div class="metric"><span class="skel skel-v"></span><span class="skel skel-l"></span></div>';
+      cells += '<div class="metric"><div class="v"><span class="skel skel-v"></span></div>' +
+        '<div class="l"><span class="skel skel-l"></span></div></div>';
     }
-    el.innerHTML = '<div class="content"><span class="skel skel-title"></span>' +
-      '<span class="skel skel-sub"></span><div class="metrics">' + cells + '</div></div>';
-    return { el: el, series: [], sig: "skel" };
+    el.innerHTML =
+      '<div class="card-main">' +
+      '<div class="content">' +
+      '<div class="card-head"><h3><span class="skel skel-title"></span></h3></div>' +
+      '<div class="sub-row"><div class="sub"><span class="skel skel-sub"></span></div></div>' +
+      '<div class="metrics">' + cells + '</div>' +
+      '</div>' +
+      '</div>';
+    return { el: el, live: [], drawn: [], sig: "skel" };
   }
 
   function showSkeletons() {
     var count = parseInt(document.body.getAttribute("data-hosts"), 10) || 3;
+    var svcCount = parseInt(document.body.getAttribute("data-services"), 10) || 4;
     var box = document.getElementById("hosts");
     box.innerHTML = "";
     cards = [];
@@ -525,10 +533,25 @@
       box.appendChild(c.el);
       cards.push(c);
     }
+    var peerRows = "";
+    for (var p = 0; p < 4; p++) {
+      peerRows += '<li aria-hidden="true"><span class="who"><span class="skel skel-name"></span></span>' +
+        '<span class="meta"><span class="skel skel-meta"></span></span></li>';
+    }
+    document.getElementById("net-peers").innerHTML = peerRows;
+
+    var agRows = "";
+    for (var a = 0; a < 5; a++) {
+      agRows += '<li aria-hidden="true"><span class="skel skel-ag-name"></span>' +
+        '<span class="skel skel-ag-val"></span></li>';
+    }
+    document.getElementById("ag-domains").innerHTML = agRows;
+    document.getElementById("ag-clients").innerHTML = agRows;
+
     var rows = "";
-    for (var j = 0; j < 4; j++) {
-      rows += '<div class="service"><span class="skel skel-name"></span>' +
-        '<span class="skel skel-meta"></span></div>';
+    for (var j = 0; j < svcCount; j++) {
+      rows += '<div class="service" aria-hidden="true"><span class="svc-main"><span class="skel skel-dot"></span>' +
+        '<span class="skel skel-name"></span></span><div class="svc-right"><span class="skel skel-meta"></span></div></div>';
     }
     document.getElementById("services").innerHTML = rows;
     updateStatus();
