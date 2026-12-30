@@ -14,7 +14,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/not-backed-by-y.png" alt="Not Backed by Y" height="30">
+  <img src="docs/not-backed-by-y.png" alt="Not Backed by Y" height="30">&nbsp;&nbsp;
+  <img src="docs/human-coded-comment.png" alt="// Human Coded {" height="30">
 </p>
 
 <p align="center">
