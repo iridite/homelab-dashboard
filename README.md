@@ -14,6 +14,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/not-backed-by-y.png" alt="Not Backed by Y" height="30">
+</p>
+
+<p align="center">
   一个页面，看全家里的一切：主机、组网、DNS、服务。<br>
   <sub>All-in-One · 一个 Python 文件 · 零依赖 · 上游挂了也不白屏</sub>
 </p>
